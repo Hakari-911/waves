@@ -1,0 +1,458 @@
+//! Connexion, installation du lecteur et paramètres.
+use super::video::notice;
+use super::*;
+use crate::app::{App, AppState, Session, SoloState};
+use crate::config::Player;
+use crate::{auth, player_app};
+
+pub fn login(app: &mut App, ui: &mut Ui) {
+    let th = app.th.clone();
+    let area = ui.available_rect_before_wrap();
+    let w = 520.0f32.min(area.width() - 40.0);
+    // Hauteur mesurée à l'image précédente, pour centrer le panneau.
+    let id = egui::Id::unique("hauteur-connexion");
+    let tall: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(560.0);
+    let top = ((area.height() - tall) / 2.0).max(10.0);
+    let r = Rect::from_min_max(pos2(area.center().x - w / 2.0, area.top() + top), pos2(area.center().x + w / 2.0, area.bottom() - 6.0));
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("connexion").max_rect(r));
+    let used = egui::ScrollArea::vertical().show(&mut ui, |ui| {
+        egui::Frame::new().fill(th.panel.0).stroke(Stroke::new(1.0, th.line.0)).corner_radius(CornerRadius::same((th.radius * 1.6) as u8)).inner_margin(28).show(ui, |ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+            logo(ui, pos2(r.left() + 22.0, r.center().y), 42.0);
+            ui.painter().text(pos2(r.left() + 54.0, r.center().y), Align2::LEFT_CENTER, "Waves", FontId::new(28.0, semi()), th.text.0);
+            dim(ui, &th, "Ta musique Spotify, à tes couleurs. Il faut un compte Premium.");
+            ui.add_space(12.0);
+            if matches!(app.session, Session::Waiting(_)) {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().color(th.primary.0));
+                    ui.label("Accepte la connexion dans ton navigateur : Waves s'ouvre ensuite tout seul.");
+                });
+                if app.setup.is_some() {
+                    ui.add_space(6.0);
+                    dim(ui, &th, "Si la page dit « Invalid client », tu as copié le « Client secret » : copie plutôt le « Client ID », Waves recommence tout seul.");
+                }
+                ui.add_space(10.0);
+                if button(ui, &th, "", "Annuler", Kind::Quiet).clicked() {
+                    app.acts.push(Action::CancelLogin);
+                }
+                return;
+            }
+            let known = crate::clipboard::is_client_id(app.cfg.client_id.trim());
+            if app.setup.is_none() && !known {
+                step(ui, &th, "1", "Clique sur « Commencer »", "Waves ouvre la page de Spotify et copie l'adresse à y coller. C'est gratuit, une seule fois.");
+                ui.add_space(4.0);
+                step(ui, &th, "2", "Remplis la page", "Un nom au choix, l'adresse, et la case « Web API ». Waves te guide.");
+                ui.add_space(4.0);
+                step(ui, &th, "3", "Copie ton « Client ID »", "Waves le repère et te connecte.");
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    if button(ui, &th, icon::ARROW_SQUARE_OUT, "Commencer", Kind::Main).clicked() {
+                        app.acts.push(Action::Setup);
+                    }
+                    if button(ui, &th, "", "Essayer sans compte", Kind::Quiet).clicked() {
+                        app.acts.push(Action::Demo);
+                    }
+                });
+                ui.add_space(10.0);
+                let wide = ui.available_width();
+                field(ui, &th, &mut app.cfg.client_id, "Déjà un Client ID ? Colle-le ici", icon::IDENTIFICATION_CARD, wide, false);
+                if let Some(e) = &app.login_error {
+                    ui.add_space(4.0);
+                    notice(ui, &th, th.error.0, icon::WARNING_CIRCLE, e, |_| {});
+                }
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("Waves est une app indépendante, ni créée ni approuvée par Spotify.").size(12.0).color(th.text_dim.0));
+                return;
+            }
+            if app.setup.is_some() {
+                step(ui, &th, "1", "Donne un nom et une description", "Ce que tu veux, par exemple « Ma musique ».");
+                step(ui, &th, "2", "Colle l'adresse dans « Redirect URIs », puis « Add »", "Elle est déjà copiée : Ctrl + V suffit.");
+                copy_box(ui, &th, auth::REDIRECT, &mut app.acts);
+                step(ui, &th, "3", "Coche « Web API », accepte, puis « Save »", "Rien d'autre à cocher.");
+                step(ui, &th, "4", "Copie le « Client ID »", "Pas le « Client secret », qui ne se donne jamais.");
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().color(th.primary.0));
+                    ui.label("J'attends ton Client ID…");
+                });
+                ui.add_space(4.0);
+            }
+            let wide = ui.available_width();
+            let f = field(ui, &th, &mut app.cfg.client_id, if app.setup.is_some() { "Ou colle-le ici" } else { "Client ID" }, icon::IDENTIFICATION_CARD, wide, false);
+            let enter = f.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if let Some(e) = &app.login_error {
+                ui.add_space(4.0);
+                notice(ui, &th, th.error.0, icon::WARNING_CIRCLE, e, |_| {});
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.add_enabled_ui(known, |ui| button(ui, &th, icon::SIGN_IN, "Se connecter", Kind::Main).clicked()).inner || enter {
+                    app.acts.push(Action::Login);
+                }
+                if button(ui, &th, icon::ARROW_SQUARE_OUT, if app.setup.is_some() { "Rouvrir la page" } else { "Créer un autre Client ID" }, Kind::Quiet).clicked() {
+                    app.acts.push(Action::Setup);
+                }
+                if button(ui, &th, "", "Essayer sans compte", Kind::Quiet).clicked() {
+                    app.acts.push(Action::Demo);
+                }
+            });
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new("Waves est une app indépendante, ni créée ni approuvée par Spotify.").size(12.0).color(th.text_dim.0));
+        });
+    });
+    let h = used.content_size.y;
+    if (h - tall).abs() > 1.0 {
+        ui.data_mut(|d| d.insert_temp(id, h));
+        ui.ctx().request_repaint();
+    }
+}
+fn step(ui: &mut Ui, th: &Theme, n: &str, title: &str, text: &str) {
+    ui.horizontal(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+        ui.painter().circle_filled(r.center(), 13.0, th.selected.0);
+        ui.painter().text(r.center(), Align2::CENTER_CENTER, n, FontId::new(13.5, semi()), th.text.0);
+        ui.label(egui::RichText::new(title).font(FontId::new(15.0, semi())));
+    });
+    ui.add(egui::Label::new(egui::RichText::new(text).size(13.0).color(th.text_dim.0)).wrap());
+}
+fn copy_box(ui: &mut Ui, th: &Theme, text: &str, acts: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        egui::Frame::new().fill(th.card.0).stroke(Stroke::new(1.0, th.line.0)).corner_radius(th.rad()).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.label(egui::RichText::new(text).monospace().size(13.0));
+        });
+        if icon_btn(ui, th, icon::COPY, 34.0, false, "Copier").clicked() {
+            acts.push(Action::Copy(text.into()));
+        }
+    });
+}
+
+/// Rappel sur l'accueil tant que le son de ce PC n'est pas prêt.
+/// Annonce une nouvelle version.
+pub fn update_notice(ui: &mut Ui, cx: &mut Cx, s: &crate::update::State) {
+    use crate::update::State::*;
+    let (text, ready) = match s {
+        Ready(t) => (format!("Waves {} est disponible.", t.trim_start_matches('v')), true),
+        Getting(_) => ("Téléchargement de la nouvelle version. Waves va se rouvrir tout seul.".to_owned(), false),
+        _ => return,
+    };
+    let th = cx.th;
+    ui.add_space(6.0);
+    notice(ui, th, th.info.0, icon::DOWNLOAD_SIMPLE, &text, |ui| {
+        if ready && button(ui, th, "", "Mettre à jour", Kind::Quiet).clicked() {
+            cx.act(Action::UpdateGet);
+        }
+    });
+}
+pub fn player_notice(ui: &mut Ui, cx: &mut Cx, st: &SoloState, choice: Option<(Player, &AppState)>, output: &str, left: Option<i64>) {
+    if output != "ce-pc" || cx.me.id == "demo" && left.is_none_or(|l| l > super::guide::SOON) {
+        return;
+    }
+    let th = cx.th;
+    if let (Some((Player::Soloist, _)), Some(l)) = (choice, left.filter(|l| *l <= super::guide::SOON)) {
+        ui.add_space(6.0);
+        return notice(ui, th, if l <= 0 { th.error.0 } else { th.warning.0 }, icon::TIMER, &super::guide::sentence(l), |ui| {
+            if button(ui, th, "", "Mettre à jour", Kind::Quiet).clicked() {
+                cx.act(Action::Guide(Some(true)));
+            }
+        });
+    }
+    match choice {
+        None if *st != SoloState::Ready => {
+            ui.add_space(6.0);
+            return notice(ui, th, th.info.0, icon::SPEAKER_HIGH, "Pour écouter sur ce PC, choisis d'abord ce qui joue la musique.", |ui| {
+                if button(ui, th, "", "Choisir", Kind::Quiet).clicked() {
+                    cx.act(Action::Choice(true));
+                }
+            });
+        }
+        Some((Player::App, AppState::Failed(e))) => {
+            ui.add_space(6.0);
+            return notice(ui, th, th.error.0, icon::SPEAKER_HIGH, e, |ui| go_btn(ui, cx, "", "Régler le son", View::Settings));
+        }
+        Some((Player::App, _)) => return,
+        _ => {}
+    }
+    let (color, text) = match st {
+        SoloState::Ready | SoloState::Starting => return,
+        SoloState::Pairing => (cx.th.info.0, "Dernière étape : ouvre l'app Spotify sur ce réseau et choisis l'appareil « Waves »."),
+        SoloState::Failed(e) => (cx.th.error.0, e.as_str()),
+        _ => (cx.th.info.0, "Pour écouter sur ce PC, il reste à installer le lecteur officiel de Spotify."),
+    };
+    ui.add_space(6.0);
+    notice(ui, th, color, icon::SPEAKER_HIGH, text, |ui| {
+        if button(ui, th, "", "Continuer", Kind::Quiet).clicked() {
+            cx.act(Action::Guide(Some(false)));
+        }
+    });
+}
+
+pub fn settings(app: &mut App, ui: &mut Ui) {
+    let th = app.th.clone();
+    egui::ScrollArea::vertical().id_salt("parametres").auto_shrink(false).show(ui, |ui| {
+        ui.set_max_width(ui.available_width().min(760.0));
+        ui.label(egui::RichText::new("Paramètres").font(FontId::new(26.0, semi())));
+
+        section(ui, "Son sur ce PC");
+        ui.horizontal(|ui| {
+            ui.label(match app.cfg.player { Some(Player::App) => "La musique est jouée par l'app Spotify.", Some(Player::Soloist) => "La musique est jouée par Soloist, le petit lecteur de Spotify.", None => "Choisis ce qui joue la musique sur ce PC." });
+            if button(ui, &th, icon::ARROWS_LEFT_RIGHT, "Comparer et choisir", if app.cfg.player.is_none() { Kind::Main } else { Kind::Quiet }).clicked() {
+                app.acts.push(Action::Choice(true));
+            }
+        });
+        ui.add_space(4.0);
+        match app.cfg.player {
+            Some(Player::App) => spotify_app(app, ui, &th),
+            Some(Player::Soloist) => player(app, ui, &th),
+            None => {}
+        }
+
+        section(ui, "Vidéos");
+        ui.horizontal(|ui| {
+            let ok = app.ytdlp.is_some();
+            ui.label(egui::RichText::new(if ok { icon::CHECK_CIRCLE } else { icon::DOWNLOAD_SIMPLE }).size(19.0).color(if ok { th.success.0 } else { th.warning.0 }));
+            ui.label(if ok { "yt-dlp est installé : les liens de vidéos fonctionnent." } else { "yt-dlp manque : seuls les fichiers locaux fonctionnent." });
+            if app.installing_ytdlp {
+                ui.add(egui::Spinner::new().color(th.primary.0));
+            } else if !ok && button(ui, &th, "", "Installer yt-dlp", Kind::Quiet).on_hover_text("L'installer vaut accord avec ses conditions.").clicked() {
+                app.acts.push(Action::InstallYtdlp);
+            }
+        });
+        dim(ui, &th, "La reconnaissance envoie une empreinte du son au service Shazam, jamais la vidéo ni ton compte. Cet accès n'est pas officiel et peut cesser de marcher.");
+
+        section(ui, "Réduire et fermer");
+        if toggle(ui, &th, &mut app.cfg.mini_auto, "Passer en capsule quand je réduis Waves") {
+            app.acts.push(Action::SaveConfig);
+        }
+        if toggle(ui, &th, &mut app.cfg.close_hides, "Garder la musique quand je ferme la fenêtre") {
+            app.acts.push(Action::SaveConfig);
+        }
+        dim(ui, &th, if app.cfg.close_hides { "Fermer range Waves près de l'horloge. Pour l'arrêter : clic droit sur son icône, puis « Quitter »." } else { "Fermer la fenêtre arrête la musique et quitte Waves." });
+
+        if crate::lyrics::BUILT {
+            section(ui, "Paroles");
+            if toggle(ui, &th, &mut app.cfg.lyrics, "Montrer les paroles en plein écran") {
+                app.acts.push(Action::SaveConfig);
+            }
+            dim(ui, &th, "Spotify interdit aux apps d'ajouter les paroles d'un autre service, et peut couper ton Client ID.");
+            dim(ui, &th, "Elles viennent de LRCLIB, une base ouverte. Elle reçoit le titre, l'artiste, l'album et la durée de ce que tu écoutes en plein écran, jamais ton compte.");
+        }
+
+        section(ui, "Discord");
+        discord(app, ui, &th);
+
+        section(ui, "Affichage");
+        ui.horizontal(|ui| {
+            ui.label("Taille de l'interface");
+            ui.spacing_mut().slider_width = 200.0;
+            let r = ui.add(egui::Slider::new(&mut app.cfg.zoom, 0.7..=1.6).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
+            // Appliquée au relâchement : sinon le curseur glisse sous la souris.
+            if r.drag_stopped() || (r.changed() && !r.dragged()) {
+                ui.ctx().set_zoom_factor(app.cfg.zoom);
+                app.acts.push(Action::SaveConfig);
+            }
+        });
+        go(ui, app, &th, icon::PALETTE, "Changer le thème", View::Themes);
+
+        section(ui, "Compte");
+        ui.horizontal(|ui| {
+            ui.label(if app.demo { "Démonstration, sans compte.".to_owned() } else { format!("Connecté : {}", app.me.name) });
+            if button(ui, &th, icon::SIGN_OUT, if app.demo { "Quitter la démo" } else { "Se déconnecter" }, Kind::Danger).clicked() {
+                app.acts.push(Action::Logout);
+            }
+        });
+        dim(ui, &th, "La connexion est gardée dans le Gestionnaire d'identification de Windows. Ton mot de passe n'est jamais vu par Waves.");
+
+        section(ui, "Version");
+        version(app, ui, &th);
+
+        section(ui, "Raccourcis");
+        egui::Grid::new("raccourcis").num_columns(2).spacing([28.0, 7.0]).show(ui, |ui| {
+            for (k, t) in [("Espace", "Lecture ou pause"), ("Ctrl + ← →", "Titre précédent ou suivant"), ("Ctrl + ↑ ↓", "Volume"), ("Ctrl + K", "Rechercher"), ("Ctrl + M", "Mini-lecteur"), ("F11", "Plein écran, Échap pour sortir"), ("Ctrl + S / Ctrl + R", "Aléatoire / répéter"), ("Alt + ← →", "Page précédente ou suivante"), ("F5", "Actualiser la page")] {
+                ui.label(egui::RichText::new(k).font(FontId::new(13.5, semi())));
+                dim(ui, &th, t);
+                ui.end_row();
+            }
+        });
+        ui.add_space(24.0);
+    });
+}
+fn go(ui: &mut Ui, app: &mut App, th: &Theme, ic: &str, text: &str, v: View) {
+    if button(ui, th, ic, text, Kind::Quiet).clicked() {
+        app.acts.push(Action::Go(v));
+    }
+}
+
+fn version(app: &mut App, ui: &mut Ui, th: &Theme) {
+    use crate::{install, update, update::State};
+    let settled = install::settled();
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("Waves {}", install::VERSION)).font(FontId::new(14.0, semi())));
+        if update::repo().is_none() {
+            return;
+        }
+        match app.update.clone() {
+            State::Checking => {
+                ui.add(egui::Spinner::new().color(th.primary.0));
+                ui.label("Recherche…");
+            }
+            State::Getting(t) => {
+                ui.add(egui::Spinner::new().color(th.primary.0));
+                ui.label(format!("Téléchargement de {t}. Waves va se rouvrir tout seul."));
+            }
+            State::Ready(t) => {
+                ui.label(format!("{t} est disponible."));
+                if button(ui, th, icon::DOWNLOAD_SIMPLE, "Mettre à jour", Kind::Main).clicked() {
+                    app.acts.push(Action::UpdateGet);
+                }
+            }
+            s => {
+                match s {
+                    State::Fresh => _ = ui.label("C'est la dernière version."),
+                    State::Failed(e) => _ = ui.colored_label(th.error.0, e),
+                    _ => {}
+                }
+                if button(ui, th, icon::ARROW_CLOCKWISE, "Chercher une mise à jour", Kind::Quiet).clicked() {
+                    app.acts.push(Action::UpdateCheck);
+                }
+            }
+        }
+    });
+    if update::repo().is_some() && toggle(ui, th, &mut app.cfg.updates, "Me prévenir quand une nouvelle version existe") {
+        app.acts.push(Action::SaveConfig);
+    }
+    dim(ui, th, if settled { "Waves est installé. Pour le retirer : Paramètres de Windows, Applications. Tes réglages resteront." } else { "Cette copie de Waves n'est pas installée." });
+    let key = ui.scope_id().with("nouveautes");
+    let notes: String = ui.data(|d| d.get_temp(key)).unwrap_or_else(|| install::home().filter(|_| settled).and_then(|h| std::fs::read_to_string(h.join(update::NOTES)).ok()).unwrap_or_default().trim().chars().take(1500).collect());
+    if !notes.is_empty() {
+        ui.add_space(4.0);
+        ui.label(egui::RichText::new("Nouveautés").font(FontId::new(14.0, semi())));
+        dim(ui, th, &notes);
+    }
+    ui.data_mut(|d| d.insert_temp(key, notes));
+}
+
+/// Statut « Écoute Waves » : la première fois, il faut créer l'app chez Discord et copier son numéro.
+fn discord(app: &mut App, ui: &mut Ui, th: &Theme) {
+    use crate::discord::State;
+    if !app.discord_id().is_empty() {
+        let mut on = app.cfg.discord;
+        if toggle(ui, th, &mut on, "Montrer ce que j'écoute sur Discord") {
+            app.acts.push(Action::Discord(on));
+        }
+        if app.cfg.discord {
+            let (c, ic, text) = match app.discord.as_ref().map(|d| d.state()) {
+                _ if app.demo => (th.info.0, icon::INFO, "En démo, rien n'est envoyé à Discord.".to_owned()),
+                Some(State::Ready) => (th.success.0, icon::CHECK_CIRCLE, "Relié à Discord. Ton statut dit « Écoute Waves », avec le titre, l'artiste et la pochette.".to_owned()),
+                Some(State::Refused(e)) => (th.error.0, icon::WARNING_CIRCLE, format!("{e} Copie l'« Application ID », puis recommence.")),
+                _ => (th.info.0, icon::INFO, "Discord n'est pas ouvert sur ce PC. Waves s'y reliera tout seul.".to_owned()),
+            };
+            ui.add_space(4.0);
+            notice(ui, th, c, ic, &text, |ui| {
+                if !app.cfg.discord_id.is_empty() && button(ui, th, "", "Changer de numéro", Kind::Quiet).clicked() {
+                    app.acts.push(Action::DiscordForget);
+                }
+            });
+            ui.add_space(4.0);
+        }
+        dim(ui, th, "Tes amis Discord voient alors le titre en cours. Si « Spotify » s'affiche aussi : dans Discord, Paramètres, Connexions, Spotify, coupe « Afficher Spotify en tant que statut ».");
+        return;
+    }
+    if app.discord_wait.is_none() {
+        ui.horizontal(|ui| {
+            ui.label("Ton statut peut dire « Écoute Waves », avec le titre et la pochette.");
+            if button(ui, th, icon::ARROW_SQUARE_OUT, "Commencer", Kind::Quiet).clicked() {
+                app.acts.push(Action::DiscordPage);
+            }
+        });
+        dim(ui, th, "C'est gratuit, à faire une seule fois : le nom affiché vient d'une petite app que tu crées chez Discord.");
+        return;
+    }
+    step(ui, th, "1", "Clique sur « New Application » et appelle-la « Waves »", "C'est ce nom que Discord affichera. Accepte leurs conditions, puis « Create ».");
+    step(ui, th, "2", "Copie l'« Application ID »", "Sur la page « General Information ». Pas le « Token » ni le « Secret », qui ne se donnent jamais.");
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add(egui::Spinner::new().color(th.primary.0));
+        ui.label("Waves attend la copie et fait le reste.");
+        if button(ui, th, "", "Rouvrir la page", Kind::Quiet).clicked() {
+            app.acts.push(Action::DiscordPage);
+        }
+    });
+    let key = ui.scope_id().with("numero-discord");
+    let mut typed: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
+    ui.horizontal(|ui| {
+        field(ui, th, &mut typed, "Ou colle le numéro ici", icon::IDENTIFICATION_CARD, 340.0, false);
+        if crate::discord::is_id(typed.trim()) && button(ui, th, "", "Valider", Kind::Main).clicked() {
+            app.cfg.discord_id = typed.trim().to_owned();
+            app.acts.push(Action::Discord(true));
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(key, typed));
+}
+
+fn spotify_app(app: &mut App, ui: &mut Ui, th: &Theme) {
+    match app.app_state.clone() {
+        AppState::Ready => notice(ui, th, th.success.0, icon::CHECK_CIRCLE, "L'app Spotify est prête.", |_| {}),
+        AppState::Opening => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().color(th.primary.0));
+                ui.label("L'app Spotify s'ouvre…");
+            });
+        }
+        AppState::Installing | AppState::Login => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().color(th.primary.0));
+                ui.label(if app.app_state == AppState::Login { "Connecte-toi dans l'app Spotify, avec le même compte. Waves continue ensuite tout seul." } else { "L'app Spotify s'installe, une minute ou deux…" });
+            });
+        }
+        AppState::Closed => {}
+        AppState::Failed(e) => notice(ui, th, th.error.0, icon::WARNING_CIRCLE, &e, |ui| {
+            if button(ui, th, icon::ARROW_CLOCKWISE, "Réessayer", Kind::Quiet).clicked() {
+                app.acts.push(if player_app::find().is_none() { Action::Choice(true) } else { Action::OpenApp });
+            }
+            if player_app::find().is_none() && button(ui, th, icon::DOWNLOAD_SIMPLE, "Télécharger Spotify", Kind::Quiet).clicked() {
+                app.acts.push(Action::Open(player_app::DOWNLOAD_PAGE.into()));
+            }
+        }),
+    }
+    dim(ui, th, "Waves l'ouvre réduite au démarrage. Elle doit être connectée au même compte que Waves.");
+}
+
+fn player(app: &mut App, ui: &mut Ui, th: &Theme) {
+    let state = app.solo_state.clone();
+    if let Some(b) = &app.solo_build {
+        super::guide::countdown(ui, th, b);
+        ui.add_space(6.0);
+    }
+    let expired = app.solo_expired();
+    match &state {
+        SoloState::Ready => {
+            notice(ui, th, th.success.0, icon::CHECK_CIRCLE, "Soloist est prêt.", |ui| {
+                if button(ui, th, icon::DOWNLOAD_SIMPLE, "Mettre à jour", Kind::Quiet).clicked() {
+                    app.acts.push(Action::Guide(Some(true)));
+                }
+            });
+        }
+        SoloState::Starting => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().color(th.primary.0));
+                ui.label("Soloist démarre…");
+            });
+        }
+        SoloState::Failed(e) => notice(ui, th, th.error.0, icon::WARNING_CIRCLE, e, |ui| {
+            if button(ui, th, "", if expired { "Mettre à jour" } else { "Réparer" }, Kind::Main).clicked() {
+                app.acts.push(Action::Guide(Some(expired)));
+            }
+            if !expired && button(ui, th, icon::ARROW_CLOCKWISE, "Relancer", Kind::Quiet).clicked() {
+                app.acts.push(Action::SoloistRestart);
+            }
+        }),
+        _ => {
+            let text = match state { SoloState::Missing => "Soloist n'est pas encore installé.", SoloState::NeedsKey => "Il manque ta clé Soloist.", _ => "Il reste à associer Soloist à ton compte." };
+            notice(ui, th, th.info.0, icon::SPEAKER_HIGH, text, |ui| {
+                if button(ui, th, "", if state == SoloState::Missing { "Installer" } else { "Continuer" }, Kind::Main).clicked() {
+                    app.acts.push(Action::Guide(Some(false)));
+                }
+            });
+        }
+    }
+}

@@ -1,0 +1,686 @@
+//! Lecture en plein écran : la pochette, le titre et la vague, sur tout l'écran.
+//!
+//! La fenêtre passe en plein écran d'un coup ; la vue s'ouvre ensuite par-dessus l'app, la pochette
+//! partant de sa place dans le lecteur. À la fermeture, c'est l'inverse, puis la fenêtre reprend sa taille.
+use super::*;
+use crate::app::App;
+use eframe::egui::{Context, ViewportCommand, ecolor::Hsva};
+use std::f32::consts::TAU;
+use std::time::Instant;
+
+const SECONDS: f32 = 0.5;
+/// Sans souris pendant ce temps, les commandes s'effacent.
+const IDLE: f32 = 3.0;
+
+pub struct Scene {
+    pub open: bool,
+    /// La fenêtre est en plein écran, ou va l'être.
+    pub window: bool,
+    /// 0 : l'app ; 1 : la vue plein écran seule.
+    k: f32,
+    /// La fenêtre était agrandie avant : elle le redeviendra.
+    was_big: bool,
+    /// Sa taille normale, à lui rendre une fois agrandie.
+    normal: Option<[i32; 4]>,
+    stretched: bool,
+    asked: Instant,
+    moved: Instant,
+    phase: f32,
+    strip: Strip,
+    /// Paroles montrées ; le bouton les cache sans changer le réglage.
+    pub words: bool,
+    /// 0 : la pochette au centre ; 1 : la pochette à gauche, les paroles à droite.
+    q: f32,
+    verse: Verse,
+    /// Pochette du lecteur en bas, d'où part l'animation.
+    pub from: Rect,
+}
+impl Scene {
+    pub fn new() -> Self {
+        Self { open: false, window: false, k: 0.0, was_big: false, normal: None, stretched: false, asked: Instant::now(), moved: Instant::now(), phase: 0.0, strip: Strip::default(), words: true, q: 0.0, verse: Verse::default(), from: Rect::from_min_size(pos2(20.0, 700.0), Vec2::splat(56.0)) }
+    }
+    pub fn enter(&mut self) {
+        (self.open, self.asked, self.moved) = (true, Instant::now(), Instant::now());
+    }
+    /// Retour immédiat à l'app, sans animation.
+    pub fn drop(&mut self) {
+        (self.open, self.k) = (false, 0.0);
+    }
+    pub fn shown(&self) -> f32 {
+        self.k
+    }
+    /// Avance d'une image. Rend l'ordre à donner à la fenêtre, s'il y en a un.
+    fn step(&mut self, dt: f32, speed: f32, full: bool, waited: f32) -> Option<bool> {
+        if self.open && !self.window {
+            self.window = true;
+            return Some(true);
+        }
+        // Le temps que Windows agrandisse la fenêtre ne mange pas l'animation.
+        if self.open && self.k == 0.0 && !full && waited < 0.4 {
+            return None;
+        }
+        let way: f32 = if self.open { 1.0 } else { -1.0 };
+        self.k = if speed <= 0.0 { way.max(0.0) } else { (self.k + way * dt / (SECONDS * speed)).clamp(0.0, 1.0) };
+        if !self.open && self.window && self.k == 0.0 {
+            self.window = false;
+            return Some(false);
+        }
+        None
+    }
+    pub fn advance(&mut self, ctx: &Context, speed: f32, hwnd: isize) {
+        let (dt, full) = ctx.input(|i| (i.stable_dt.min(0.034), i.viewport().fullscreen == Some(true)));
+        if let Some(on) = self.step(dt, speed, full, self.asked.elapsed().as_secs_f32()) {
+            // Des coins arrondis laisseraient voir le bureau aux quatre coins de l'écran.
+            mini::corners(hwnd, !on);
+            // Une fenêtre agrandie s'arrête à la barre des tâches : elle quitte d'abord cet état.
+            if on {
+                self.was_big = ctx.input(|i| i.viewport().maximized == Some(true));
+                self.stretched = false;
+                if self.was_big {
+                    // Elle passe ainsi droit à la taille de l'écran, sans redevenir petite un instant.
+                    self.normal = self.normal.take().or_else(|| mini::swap_normal(hwnd, None));
+                    ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+                }
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(on));
+            // Redemander l'absence de cadre ôte l'ombre de Windows, qui décale l'image d'un pixel.
+            ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
+            if !on && std::mem::take(&mut self.was_big) {
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
+            }
+            ctx.request_repaint();
+        }
+        if self.window && full && !std::mem::replace(&mut self.stretched, true) {
+            mini::overshoot(hwnd);
+        }
+        if !self.window && self.normal.is_some() && ctx.input(|i| i.viewport().maximized == Some(true)) {
+            mini::swap_normal(hwnd, self.normal.take());
+        }
+        if self.k != if self.open { 1.0 } else { 0.0 } {
+            ctx.request_repaint();
+        }
+    }
+}
+
+/// Un titre et sa place sur le ruban.
+struct Slide {
+    n: i32,
+    track: Option<Track>,
+}
+/// Les titres défilent sur un ruban : un par largeur d'écran, le suivant à droite, le précédent à gauche.
+/// Le regard glisse vers le titre en cours ; plusieurs sauts de suite ne font qu'un long mouvement.
+#[derive(Default)]
+struct Strip {
+    slides: Vec<Slide>,
+    n: i32,
+    at: f32,
+    speed: f32,
+    pass: u64,
+}
+impl Strip {
+    /// Après une longue rafale, le regard ne traîne pas plus loin que cela.
+    const LAG: f32 = 2.0;
+
+    fn show(&mut self, track: &Option<Track>, back: bool) {
+        let uri = |t: &Option<Track>| t.as_ref().map(|t| t.uri.clone());
+        match self.slides.iter_mut().find(|s| s.n == self.n) {
+            None => *self = Self { slides: vec![Slide { n: 0, track: track.clone() }], pass: self.pass, ..Default::default() },
+            // Le même, avec peut-être des détails arrivés depuis.
+            Some(s) if uri(&s.track) == uri(track) => s.track = track.clone(),
+            Some(_) => {
+                self.n += if back { -1 } else { 1 };
+                self.slides.retain(|s| s.n != self.n);
+                self.slides.push(Slide { n: self.n, track: track.clone() });
+            }
+        }
+    }
+    /// Vrai tant que le ruban bouge.
+    fn step(&mut self, dt: f32, speed: f32) -> bool {
+        let to = self.n as f32;
+        self.at = self.at.clamp(to - Self::LAG, to + Self::LAG);
+        if speed > 0.0 {
+            // Ressort sans rebond : il part et s'arrête en douceur, et garde son élan entre deux sauts.
+            let w = 9.0 / speed;
+            let n = (dt * w * 8.0).ceil().max(1.0);
+            for _ in 0..n as u32 {
+                self.speed += (w * w * (to - self.at) - 2.0 * w * self.speed) * dt / n;
+                self.at += self.speed * dt / n;
+            }
+        }
+        if speed <= 0.0 || ((to - self.at).abs() < 0.0004 && self.speed.abs() < 0.01) {
+            (self.at, self.speed) = (to, 0.0);
+        }
+        let (n, at) = (self.n, self.at);
+        self.slides.retain(|s| s.n == n || (s.n as f32 - at).abs() < 1.0);
+        self.at != to
+    }
+}
+
+/// Couleurs du fond, tirées de la pochette mais assez proches du thème pour que le texte reste lisible.
+fn backdrop(th: &Theme, tint: Color32) -> (Color32, Color32) {
+    // `Hsva` est en lumière linéaire : 0.1 est déjà un ton moyen à l'écran.
+    let h = Hsva::from(tint);
+    let c: Color32 = if th.dark { Hsva::new(h.h, h.s.min(0.85), h.v.clamp(0.03, 0.09), 1.0) } else { Hsva::new(h.h, h.s * 0.3, 0.9, 1.0) }.into();
+    (mix(th.bg.0, c, 0.8), mix(th.bg.0, c, 0.15))
+}
+/// Texte secondaire, renforcé car le fond n'est pas celui du thème.
+fn soft(th: &Theme) -> Color32 {
+    mix(th.text_dim.0, th.text.0, 0.45)
+}
+/// Bord et taille communs : tout suit la taille de l'écran.
+fn unit(all: Rect) -> f32 {
+    (all.height() / 900.0).min(all.width() / 1400.0).clamp(0.55, 2.4)
+}
+/// Pochette et textes, centrés ensemble quelle que soit la longueur du titre.
+fn place(all: Rect, u: f32, text: Vec2) -> (Rect, Rect) {
+    let side = (all.height() * 0.5).min(all.width() * 0.36);
+    let gap = 60.0 * u;
+    let (left, y) = (all.center().x - (side + gap + text.x) / 2.0, all.top() + all.height() * 0.42);
+    let cover = Rect::from_min_size(pos2(left, y - side / 2.0), Vec2::splat(side));
+    (cover, Rect::from_min_size(pos2(cover.right() + gap, y - text.y / 2.0), text))
+}
+/// Avec les paroles : la pochette et ses textes dans une colonne, les paroles dans l'autre.
+fn place_words(all: Rect, u: f32, text: Vec2) -> (Rect, Rect, Rect) {
+    let side = (all.height() * 0.40).min(all.width() * 0.27);
+    let gap = 90.0 * u;
+    let wide = (all.width() * 0.86 - side - gap).min(900.0 * u);
+    let left = all.center().x - (side + gap + wide) / 2.0;
+    let top = all.top() + all.height() * 0.43 - (side + 24.0 * u + text.y) / 2.0;
+    let cover = Rect::from_min_size(pos2(left, top), Vec2::splat(side));
+    let words = Rect::from_min_max(pos2(cover.right() + gap, all.top() + 40.0 * u), pos2(cover.right() + gap + wide, all.bottom() - 185.0 * u));
+    (cover, Rect::from_min_size(pos2(left, cover.bottom() + 24.0 * u), text), words)
+}
+fn between(e: f32, from: f32, to: f32) -> f32 {
+    let t = ((e - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Trois vagues qui passent lentement en bas ; elles se calment en pause.
+fn sea(ui: &Ui, all: Rect, u: f32, th: &Theme, phase: f32, calm: f32) {
+    let strong = if th.dark { 1.0 } else { 1.5 };
+    // Hauteur, amplitude, longueur, vitesse, force.
+    for (i, (base, amp, len, speed, alpha, color)) in [(0.27, 26.0, 1150.0, 0.34, 0.10, th.secondary.0), (0.20, 22.0, 860.0, -0.46, 0.13, th.primary.0), (0.13, 18.0, 640.0, 0.62, 0.16, th.secondary.0)].into_iter().enumerate() {
+        let amp = amp * u * (0.3 + 0.7 * calm);
+        let steps = 140;
+        let top: Vec<_> = (0..=steps)
+            .map(|k| {
+                let x = egui::lerp(all.left()..=all.right(), k as f32 / steps as f32);
+                let a = (x - all.left()) / (len * u) * TAU + i as f32 * 1.9;
+                pos2(x, all.bottom() - all.height() * base + ((a + phase * speed).sin() + 0.35 * (a * 1.7 - phase * speed * 0.7).sin()) * amp)
+            })
+            .collect();
+        let (hi, lo) = (color.gamma_multiply(alpha * strong), color.gamma_multiply(alpha * strong * 0.25));
+        let mut m = egui::Mesh::default();
+        for p in &top {
+            m.colored_vertex(*p, hi);
+            m.colored_vertex(pos2(p.x, all.bottom()), lo);
+        }
+        for k in 0..steps as u32 * 2 {
+            m.add_triangle(k, k + 1, k + 2);
+        }
+        ui.painter().add(m);
+        ui.painter().line(top, Stroke::new(1.5, color.gamma_multiply(alpha * strong * 1.6)));
+    }
+}
+
+pub fn show(app: &mut App, root: &mut Ui) {
+    let (ctx, th) = (root.ctx().clone(), app.th.clone());
+    let all = ctx.viewport_rect();
+    let u = unit(all);
+    let e = passage::ease(app.scene.k);
+    let playing = app.now.playing;
+    let mut ui = root.new_child(egui::UiBuilder::new().id_salt("plein-ecran").max_rect(all).layout(egui::Layout::top_down(egui::Align::Min)));
+    ui.set_clip_rect(all);
+    // Couvre toute l'app : rien de ce qui est dessous ne reçoit la souris.
+    let back = ui.interact(all, ui.scope_id().with("fond"), Sense::click_and_drag());
+    if back.double_clicked() {
+        app.acts.push(Action::Full(false));
+    }
+    // Sur les paroles, la molette les fait défiler ; ailleurs, elle règle le volume.
+    let column = place_words(all, u, Vec2::ZERO).2;
+    if app.scene.q > 0.5 && ui.rect_contains_pointer(column) {
+        app.scene.verse.pull(ctx.input(|i| i.smooth_scroll_delta().y));
+    } else {
+        player::wheel(app, &ui);
+    }
+
+    // Les commandes restent tant que la souris ou le clavier servent, et en pause.
+    let used = ctx.input(|i| i.pointer.delta() != Vec2::ZERO || i.pointer.any_down() || i.smooth_scroll_delta() != Vec2::ZERO || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
+    if used {
+        app.scene.moved = Instant::now();
+    }
+    let rest = IDLE - app.scene.moved.elapsed().as_secs_f32();
+    let awake = !playing || rest > 0.0 || app.scene.k < 1.0 || app.asking();
+    let c = ctx.animate_bool_with_time(ui.scope_id().with("commandes"), awake, 0.35 * th.animation);
+    if awake {
+        ctx.request_repaint_after_secs(rest.max(0.1));
+    } else {
+        ctx.set_cursor_icon(CursorIcon::None);
+    }
+
+    // Fond : la couleur de la pochette, qui glisse d'un titre à l'autre.
+    let track = app.now.track.clone();
+    let tint = track.as_ref().and_then(|t| t.cover.large.as_deref()).and_then(|u| app.images.tint(u)).unwrap_or(th.primary.0);
+    let slow = |n: &str, v: u8| ctx.animate_value_with_time(ui.scope_id().with(n), v as f32, 0.9 * th.animation) as u8;
+    let (a, b) = backdrop(&th, Color32::from_rgb(slow("r", tint.r()), slow("g", tint.g()), slow("b", tint.b())));
+    let veil = between(e, 0.0, 0.7);
+    let calm = ctx.animate_bool_with_time(ui.scope_id().with("calme"), playing, 1.2 * th.animation);
+    ui.scope(|ui| {
+        ui.set_opacity(veil);
+        let mut m = egui::Mesh::default();
+        for (p, c) in [(all.left_top(), a), (all.right_top(), mix(a, b, 0.45)), (all.right_bottom(), b), (all.left_bottom(), mix(a, b, 0.7))] {
+            m.colored_vertex(p, c);
+        }
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        ui.painter().add(m);
+        sea(ui, all, u, &th, app.scene.phase, calm);
+    });
+    if calm > 0.0 && th.animation > 0.0 {
+        app.scene.phase += ctx.input(|i| i.stable_dt).min(0.05) * calm;
+        ctx.request_repaint_after_secs(1.0 / 60.0);
+    }
+
+    // Les titres glissent ensemble, pochette et noms, du côté où l'on va.
+    let pass = ctx.cumulative_pass_nr();
+    let mut strip = std::mem::take(&mut app.scene.strip);
+    if pass.saturating_sub(strip.pass) > 2 {
+        // La vue vient de s'ouvrir : rien à faire défiler.
+        strip.slides.clear();
+    }
+    strip.pass = pass;
+    strip.show(&track, ui.data(|d| d.get_temp::<bool>(egui::Id::unique("recule"))).unwrap_or(false));
+    if strip.step(ctx.input(|i| i.stable_dt).min(0.034), th.animation) {
+        ctx.request_repaint();
+    }
+    // La mise en page suit les paroles. Tant qu'elles se cherchent, rien ne bouge.
+    app.seek_lyrics();
+    let found = track.as_ref().and_then(|t| app.lyrics.as_ref()?.get(&t.uri));
+    let split = match found {
+        _ if !app.scene.words || !app.wants_lyrics() || track.is_none() => false,
+        Some(crate::lyrics::Found::Later(_)) | None => app.scene.verse.split,
+        Some(f) => f.readable(),
+    };
+    let missing = match found {
+        Some(crate::lyrics::Found::Nothing) => "Pas de paroles pour ce titre",
+        Some(crate::lyrics::Found::Instrumental) => "Titre instrumental",
+        Some(crate::lyrics::Found::Later(_)) => "Les paroles ne répondent pas, nouvel essai bientôt",
+        _ => "",
+    };
+    app.scene.verse.split = split;
+    app.scene.q = if e < 0.05 { f32::from(split) } else { ctx.animate_bool_with_time(ui.scope_id().with("paroles"), split, 0.6 * th.animation) };
+    for s in &strip.slides {
+        slide(app, &mut ui, &th, s, (s.n as f32 - strip.at, s.n == strip.n), all, u, e);
+        let q = between(app.scene.q, 0.74, 1.0) * between(e, 0.55, 1.0);
+        if q > 0.0 {
+            words(app, &mut ui, &th, s, (s.n as f32 - strip.at, s.n == strip.n), column, u, q);
+        }
+    }
+    app.scene.strip = strip;
+
+    // La vague reste toujours visible : c'est elle qui dit où l'on en est.
+    let show = between(e, 0.55, 1.0);
+    let y = all.bottom() - 148.0 * u;
+    let mut low = ui.new_child(egui::UiBuilder::new().id_salt("bas").max_rect(all));
+    low.set_opacity(show);
+    player::timeline(app, &mut low, &th, pos2(all.center().x, y), (all.width() * 0.72).min(1500.0 * u), (14.0 * u).round(), soft(&th), true);
+
+    if c * show > 0.01 {
+        low.multiply_opacity(c);
+        if app.scene.words && !missing.is_empty() {
+            low.painter().text(pos2(all.center().x, y - 34.0 * u), Align2::CENTER_CENTER, missing, FontId::proportional((14.0 * u).round()), soft(&th));
+        }
+        commands(app, &mut low, all, u, &th);
+    }
+}
+
+/// Une pochette et ses textes. `d` : distance au centre, en largeurs d'écran.
+#[allow(clippy::too_many_arguments)]
+fn slide(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, current): (f32, bool), all: Rect, u: f32, e: f32) {
+    let ctx = ui.ctx().clone();
+    let shift = vec2(d * all.width(), 0.0);
+    let near = (1.0 - between(d.abs(), 0.25, 0.95)) * if current { 1.0 } else { between(e, 0.55, 1.0) };
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("ruban", s.n)).max_rect(all));
+    ui.set_opacity(near);
+    let track = &s.track;
+
+    // Titre, artiste, album : mesurés d'abord, pour centrer l'ensemble. À gauche des paroles, ils sont plus petits.
+    let q = app.scene.q;
+    let column = q > 0.5;
+    let wide = if column { place_words(all, u, Vec2::ZERO).0.width() } else { (all.width() * 0.44).min(820.0 * u) };
+    let k = if column { 0.62 } else { 1.0 };
+    let name = track.as_ref().map_or("Rien en lecture", |t| t.name.as_str());
+    let head = |size: f32| {
+        let mut job = egui::text::LayoutJob::simple(name.into(), FontId::new((size * u * k).round(), semi()), th.text.0, wide);
+        job.wrap.max_rows = 2;
+        ui.painter().layout_job(job)
+    };
+    // Un titre très long passe en plus petit avant d'être coupé.
+    let title = Some(head(50.0)).filter(|g| !g.elided).unwrap_or_else(|| head(34.0));
+    let (who, album) = track.as_ref().map(|t| (t.artist_line(), t.album.name.clone())).unwrap_or_default();
+    let (f_who, f_album) = (FontId::proportional((25.0 * u * k.max(0.72)).round()), FontId::proportional((17.0 * u * k.max(0.85)).round()));
+    let width = |t: &str, f: &FontId| ui.painter().layout_no_wrap(t.into(), f.clone(), th.text.0).size().x.min(wide);
+    let (h_who, h_album) = if column { (30.0 * u, 25.0 * u) } else { (40.0 * u, 30.0 * u) };
+    let size = vec2(title.size().x.max(width(&who, &f_who)).max(width(&album, &f_album)).ceil() + 1.0, title.size().y + 10.0 * u + h_who + h_album);
+    let (img, text) = place(all, u, size);
+    let (img_words, text_words, _) = place_words(all, u, size);
+    // La pochette glisse d'une place à l'autre ; les textes, qui changent de taille, s'effacent en route.
+    let (img, text) = (passage::card(img, img_words, passage::ease(q)), if column { text_words } else { text });
+
+    // La pochette voyage depuis le lecteur en bas. Jamais rien dessus : Spotify le demande.
+    let img = passage::card(app.scene.from, img, e).translate(shift);
+    let rad = CornerRadius::same(8);
+    ui.painter().add(egui::Shadow { offset: [0, (14.0 * u) as i8], blur: (46.0 * u).min(120.0) as u8, spread: 0, color: Color32::from_black_alpha((if th.dark { 120.0 } else { 70.0 } * e) as u8) }.as_shape(img, rad));
+    if let Some(t) = track {
+        // En attendant l'image, la petite déjà vue ailleurs vaut mieux qu'un carré vide.
+        let (large, small) = (t.cover.large.as_deref(), t.cover.small.as_deref());
+        let first = if large.is_some_and(|u| app.images.get(u).is_none()) && small.is_some_and(|u| app.images.get(u).is_some()) { small } else { large };
+        cover(&ui, &mut app.images, th, first, img, false, icon::MUSIC_NOTE);
+        // La version nette arrive ensuite et se pose sur la première.
+        let sharp = t.cover.full.as_deref().and_then(|u| app.images.full(u));
+        let k = ctx.animate_bool(egui::Id::unique(("nette", &t.cover.full)), sharp.is_some());
+        if let Some(id) = sharp {
+            egui::Image::new((id, img.size())).corner_radius(rad).tint(Color32::WHITE.gamma_multiply(k)).paint_at(&ui, img);
+        }
+    } else {
+        cover(&ui, &mut app.images, th, None, img, false, icon::MUSIC_NOTE);
+    }
+
+    ui.set_opacity(near * between(e, 0.55, 1.0) * between((q - 0.5).abs(), 0.08, 0.5));
+    let text = text.translate(shift + vec2(26.0 * u * (1.0 - e), 0.0));
+    let y = text.top() + title.size().y + 10.0 * u;
+    ui.painter().galley(text.min, title, th.text.0);
+    if let Some(t) = track {
+        let row = |y: f32, h: f32| Rect::from_min_size(pos2(text.left(), y), vec2(text.width(), h));
+        let r = link(&ui, row(y, h_who), &who, f_who, soft(th), th.text.0, "artiste");
+        if let (true, Some(a)) = (current && r.clicked(), t.artists.first().filter(|a| !a.id.is_empty())) {
+            app.acts.push(Action::Go(View::Artist(a.id.clone())));
+        }
+        if !album.is_empty() && link(&ui, row(y + h_who, h_album), &album, f_album, soft(th), th.text.0, "album").clicked() && current && !t.album.id.is_empty() {
+            app.acts.push(Action::Go(View::Album(t.album.id.clone())));
+        }
+    }
+}
+
+/// Où en est la lecture des paroles.
+#[derive(Default)]
+struct Verse {
+    split: bool,
+    uri: String,
+    /// Défilement à l'écran, en points.
+    at: f32,
+    speed: f32,
+    /// Écart choisi à la molette, et quand : il s'efface tout seul si les paroles suivent la musique.
+    by_hand: f32,
+    touched: Option<Instant>,
+}
+impl Verse {
+    /// Temps de lecture libre après un coup de molette.
+    const HOLD: f32 = 4.0;
+    fn pull(&mut self, d: f32) {
+        if d != 0.0 {
+            self.by_hand -= d;
+            self.touched = Some(Instant::now());
+        }
+    }
+    /// Va vers `to`, en douceur. Vrai tant que ça bouge.
+    fn step(&mut self, to: f32, dt: f32, speed: f32) -> bool {
+        if speed <= 0.0 {
+            (self.at, self.speed) = (to, 0.0);
+            return false;
+        }
+        let w = 8.0 / speed;
+        let n = (dt * w * 8.0).ceil().max(1.0);
+        for _ in 0..n as u32 {
+            self.speed += (w * w * (to - self.at) - 2.0 * w * self.speed) * dt / n;
+            self.at += self.speed * dt / n;
+        }
+        if (to - self.at).abs() < 0.3 && self.speed.abs() < 3.0 {
+            (self.at, self.speed) = (to, 0.0);
+        }
+        self.at != to
+    }
+}
+
+/// Les paroles : la ligne chantée s'allume et reste à la même hauteur, un clic y va.
+#[allow(clippy::too_many_arguments)]
+fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool), r: Rect, u: f32, opacity: f32) {
+    use crate::lyrics::{Found, Line, current};
+    let Some(uri) = s.track.as_ref().map(|t| t.uri.clone()) else { return };
+    let ctx = ui.ctx().clone();
+    let found = app.lyrics.as_ref().and_then(|l| l.get(&uri));
+    let (lines, timed) = match found {
+        Some(Found::Synced(l)) => (l.clone(), true),
+        Some(Found::Plain(l)) => (l.iter().map(|t| Line { at: 0, text: t.clone() }).collect(), false),
+        _ => return,
+    };
+    let slide = vec2(d * ctx.viewport_rect().width(), 0.0);
+    let r = r.translate(slide);
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("paroles", s.n)).max_rect(r));
+    ui.set_clip_rect(r.expand2(vec2(12.0 * u, 0.0)));
+    let opacity = opacity * (1.0 - between(d.abs(), 0.25, 0.95));
+    let speed = th.animation;
+    let ms = app.now.position();
+    // Un rien d'avance : l'œil a le temps de lire le début de la ligne.
+    let on = if timed && now { current(&lines, ms + 180) } else { None };
+
+    let font = FontId::new((if timed { 31.0 } else { 23.0 } * u).round(), semi());
+    let (gap, small) = (if timed { 20.0 } else { 7.0 } * u, 34.0 * u);
+    let mut y = 0.0;
+    let rows: Vec<_> = lines
+        .iter()
+        .map(|l| {
+            let g = (!l.text.is_empty()).then(|| {
+                let mut job = egui::text::LayoutJob::simple(l.text.clone(), font.clone(), Color32::PLACEHOLDER, r.width());
+                job.wrap.max_rows = 4;
+                ui.painter().layout_job(job)
+            });
+            let h = g.as_ref().map_or(small, |g| g.size().y);
+            let top = y;
+            y += h + gap;
+            (top, h, g)
+        })
+        .collect();
+    let long = (y - gap).max(0.0);
+
+    // Où regarder : la ligne en cours, un peu au-dessus du milieu.
+    let eye = r.height() * 0.42;
+    let v = &mut app.scene.verse;
+    let fresh = now && v.uri != uri;
+    if fresh {
+        (v.uri, v.by_hand, v.touched) = (uri, 0.0, None);
+    }
+    let free = v.touched.map_or(0.0, |t| Verse::HOLD - t.elapsed().as_secs_f32());
+    let base = if timed { rows[on.unwrap_or(0)].0 + rows[on.unwrap_or(0)].1 / 2.0 - eye } else { -r.height() * 0.12 };
+    if now {
+        if timed && free <= 0.0 {
+            v.by_hand = 0.0;
+        } else {
+            let (lo, hi) = if timed { (-eye, long - eye) } else { (base, (long - r.height() * 0.8).max(base)) };
+            v.by_hand = v.by_hand.clamp(lo - base, hi - base);
+            if timed {
+                ctx.request_repaint_after_secs(free);
+            }
+        }
+        let to = base + v.by_hand;
+        if fresh || v.at == 0.0 && v.speed == 0.0 {
+            (v.at, v.speed) = (to, 0.0);
+        }
+        if v.step(to, ctx.input(|i| i.stable_dt).min(0.034), speed) {
+            ctx.request_repaint();
+        }
+    }
+    let at = if now { v.at } else { base };
+
+    let mut go = None;
+    let edge = r.height() * 0.16;
+    for (i, (top, h, g)) in rows.iter().enumerate() {
+        let row = Rect::from_min_size(pos2(r.left(), r.top() + top - at), vec2(r.width(), *h));
+        if row.bottom() < r.top() || row.top() > r.bottom() {
+            continue;
+        }
+        // Les lignes s'effacent en haut et en bas de la colonne.
+        let c = row.center().y;
+        let fade = between(c - r.top(), 0.0, edge) * between(r.bottom() - c, 0.0, edge);
+        let lit = ctx.animate_bool_with_time(ui.scope_id().with(("ligne", i)), on == Some(i), 0.3 * speed);
+        let mut color = mix(soft(th), th.text.0, lit);
+        let mut a = if timed { let far = on.map_or(i, |o| i.abs_diff(o)) as f32; egui::lerp((0.58 - 0.05 * far.min(5.0))..=1.0, lit) } else { 0.9 };
+        if timed && now {
+            let hit = ui.interact(row.expand2(vec2(0.0, gap / 2.0)).intersect(r), ui.scope_id().with(("aller", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+            let h = hover_t(&ui, &hit);
+            a = a.max(0.85 * h);
+            color = mix(color, th.text.0, h);
+            if hit.clicked() {
+                go = Some(lines[i].at);
+            }
+        }
+        ui.set_opacity(opacity * a * fade);
+        match g {
+            Some(g) => {
+                ui.painter().galley_with_override_text_color(row.min, g.clone(), color);
+            }
+            // La musique seule : trois points se remplissent jusqu'à la ligne suivante.
+            None if timed => {
+                let end = lines.get(i + 1).map_or(app.now.track.as_ref().map_or(0, |t| t.duration_ms), |n| n.at);
+                let k = if on == Some(i) { (ms.saturating_sub(lines[i].at)) as f32 / end.saturating_sub(lines[i].at).max(1) as f32 } else { 0.0 };
+                for n in 0..3 {
+                    let full = (k * 3.0 - n as f32).clamp(0.0, 1.0);
+                    let p = pos2(row.left() + (8.0 + 24.0 * n as f32) * u, c);
+                    ui.painter().circle_filled(p, (4.5 + 2.0 * full * lit) * u, mix(soft(th).gamma_multiply(0.45), th.primary.0, full));
+                }
+            }
+            None => {}
+        }
+    }
+    if let Some(ms) = go {
+        // La vue se recale tout de suite sur la ligne choisie.
+        app.scene.verse.touched = None;
+        app.acts.push(Action::Seek(ms));
+    }
+}
+
+fn commands(app: &mut App, ui: &mut Ui, all: Rect, u: f32, th: &Theme) {
+    let y = all.bottom() - 74.0 * u;
+    let (edge, side) = (44.0 * u, all.width() * 0.27);
+    let child = |ui: &mut Ui, id: &str, r: Rect, l: egui::Layout| ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(r).layout(l));
+    let (small, big, gap) = (46.0 * u, 66.0 * u, 14.0 * u);
+    let mut th = th.clone();
+    th.text_dim.0 = soft(&th);
+    let mut c = child(ui, "commandes", Rect::from_center_size(pos2(all.center().x, y), vec2(small * 4.0 + big + gap * 4.0, big)), egui::Layout::left_to_right(egui::Align::Center));
+    c.spacing_mut().item_spacing.x = gap;
+    player::transport(app, &mut c, &th, small, big);
+
+    let mut c = child(ui, "options", Rect::from_min_max(pos2(all.right() - edge - side, y - big / 2.0), pos2(all.right() - edge, y + big / 2.0)), egui::Layout::right_to_left(egui::Align::Center));
+    c.spacing_mut().item_spacing.x = 8.0 * u;
+    if icon_btn(&mut c, &th, icon::CORNERS_IN, 42.0 * u, false, "Quitter le plein écran (Échap)").clicked() {
+        app.acts.push(Action::Full(false));
+    }
+    player::volume(app, &mut c, &th, 42.0 * u, 120.0 * u);
+    if let Some(t) = app.now.track.clone() {
+        player::heart(app, &mut c, &th, 42.0 * u, t);
+    }
+    if app.wants_lyrics() && icon_btn(&mut c, &th, icon::MICROPHONE_STAGE, 42.0 * u, app.scene.words, if app.scene.words { "Cacher les paroles" } else { "Montrer les paroles" }).clicked() {
+        app.scene.words = !app.scene.words;
+    }
+
+    // La suite, sauf si le même titre se répète.
+    if let Some(t) = app.now.queue.first().filter(|_| app.now.repeat != "track").cloned() {
+        let img = Rect::from_min_size(pos2(all.left() + edge, y - 25.0 * u), Vec2::splat(50.0 * u));
+        cover(ui, &mut app.images, &th, t.cover.small.as_deref(), img, false, icon::MUSIC_NOTE);
+        let row = |top: f32, h: f32| Rect::from_min_size(pos2(img.right() + 14.0 * u, y + top * u), vec2(side - 64.0 * u, h * u));
+        line(ui, row(-24.0, 24.0), &format!("Ensuite : {}", t.name), FontId::new((15.0 * u).round(), semi()), th.text.0);
+        line(ui, row(1.0, 22.0), &t.artist_line(), FontId::proportional((13.5 * u).round()), th.text_dim.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ouverture_puis_fermeture() {
+        let mut s = Scene::new();
+        assert_eq!((s.step(0.016, 1.0, false, 0.0), s.shown()), (None, 0.0), "au repos, rien ne se passe");
+        s.enter();
+        assert_eq!(s.step(0.016, 1.0, false, 0.0), Some(true));
+        assert_eq!((s.step(0.016, 1.0, false, 0.1), s.shown()), (None, 0.0), "on attend la fenêtre");
+        for _ in 0..40 {
+            assert_eq!(s.step(0.016, 1.0, true, 0.2), None);
+        }
+        assert_eq!(s.shown(), 1.0);
+        s.open = false;
+        assert_eq!(s.step(0.016, 1.0, true, 9.0), None, "la fenêtre garde sa taille pendant l'animation");
+        let orders: Vec<_> = (0..60).filter_map(|_| s.step(0.016, 1.0, true, 9.0)).collect();
+        assert_eq!((orders, s.shown(), s.window), (vec![false], 0.0, false));
+    }
+    #[test]
+    fn sans_animation_ni_reponse_de_windows() {
+        let mut s = Scene::new();
+        s.enter();
+        s.step(0.016, 0.0, false, 0.0);
+        s.step(0.016, 0.0, false, 0.5);
+        assert_eq!(s.shown(), 1.0, "la vue s'ouvre même si Windows ne répond pas");
+        s.drop();
+        assert_eq!(s.step(0.016, 0.0, true, 1.0), Some(false));
+    }
+    #[test]
+    fn texte_lisible_sur_toutes_les_pochettes() {
+        let l = |c: Color32| { let r = egui::Rgba::from(c); 0.2126 * r.r() + 0.7152 * r.g() + 0.0722 * r.b() };
+        let ratio = |a: Color32, b: Color32| { let (x, y) = (l(a), l(b)); (x.max(y) + 0.05) / (x.min(y) + 0.05) };
+        for t in crate::theme::presets() {
+            for i in 0..48 {
+                for (s, v) in [(0.0, 0.0), (0.0, 1.0), (0.5, 0.5), (1.0, 0.2), (1.0, 1.0)] {
+                    let (a, _) = backdrop(&t, Hsva::new(i as f32 / 48.0, s, v, 1.0).into());
+                    assert!(ratio(t.text.0, a) >= 7.0, "{} : titre {:.1}", t.name, ratio(t.text.0, a));
+                    assert!(ratio(soft(&t), a) >= 4.5, "{} : artiste {:.1}", t.name, ratio(soft(&t), a));
+                }
+            }
+        }
+    }
+    #[test]
+    fn le_ruban_glisse_du_bon_cote() {
+        let t = |n: &str| Some(Track { uri: n.into(), ..Default::default() });
+        let mut s = Strip::default();
+        s.show(&t("a"), true);
+        assert!(!s.step(0.016, 1.0), "à l'ouverture, rien ne bouge");
+        for (name, back) in [("b", false), ("a", true)] {
+            s.show(&t(name), back);
+            s.step(0.001, 1.0);
+            let d = s.n as f32 - s.at;
+            assert!(if back { d < -0.9 } else { d > 0.9 }, "{name} entre par le bon côté");
+            assert_eq!(s.slides.len(), 2, "l'ancien sort en même temps");
+            let (mut last, mut frames) = (d.abs(), 0);
+            while s.step(0.016, 1.0) {
+                let d = (s.n as f32 - s.at).abs();
+                assert!(d <= last, "sans rebond");
+                (last, frames) = (d, frames + 1);
+            }
+            assert!((30..90).contains(&frames), "{frames} images");
+            assert_eq!(s.slides.len(), 1);
+        }
+        // Rafale : un seul mouvement, jamais trop loin derrière, et le dernier titre au centre.
+        for i in 0..12 {
+            s.show(&t(&format!("r{i}")), false);
+            let before = s.at;
+            s.step(0.016, 1.0);
+            assert!(s.at > before && s.n as f32 - s.at <= Strip::LAG && s.slides.len() <= 3);
+        }
+        while s.step(0.016, 1.0) {}
+        assert_eq!((s.slides.len(), s.slides[0].track.clone().unwrap().uri.as_str()), (1, "r11"));
+        s.show(&t("z"), true);
+        assert!(!s.step(0.016, 0.0), "animations coupées : tout de suite en place");
+    }
+    #[test]
+    fn rien_ne_deborde_de_l_ecran() {
+        for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (3440.0, 1440.0), (1080.0, 1920.0), (2560.0, 1600.0)] {
+            let all = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+            let u = unit(all);
+            let (img, text) = place(all, u, vec2((w * 0.44).min(820.0 * u), 220.0 * u));
+            assert!(all.contains_rect(img) && all.contains_rect(text) && !img.intersects(text), "{w}x{h}");
+            assert!(img.bottom() < h - 148.0 * u, "{w}x{h} : la pochette touche la vague");
+            let side = place_words(all, u, Vec2::ZERO).0.width();
+            let (img, text, words) = place_words(all, u, vec2(side, 150.0 * u));
+            assert!(all.contains_rect(img) && all.contains_rect(text) && all.contains_rect(words), "{w}x{h} avec paroles");
+            assert!(!words.intersects(img) && !words.intersects(text) && text.top() > img.bottom() && text.bottom() < h - 160.0 * u && words.width() > 300.0 * u, "{w}x{h} avec paroles");
+        }
+    }
+}
