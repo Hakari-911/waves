@@ -7,6 +7,7 @@ mod clipboard;
 mod config;
 mod demo;
 mod discord;
+mod duck;
 mod images;
 mod install;
 mod lyrics;
@@ -94,6 +95,11 @@ fn main() -> eframe::Result {
         install::remove(|| install::make_room(MUTEX));
         return Ok(());
     }
+    // Lancé par Windows alors que Waves est déjà là : rien à montrer.
+    let capsule = has("--capsule");
+    if capsule && install::open(MUTEX) {
+        return Ok(());
+    }
     if !demo && (install::settle(|| install::make_room(MUTEX)) || already_running()) {
         return Ok(());
     }
@@ -101,7 +107,9 @@ fn main() -> eframe::Result {
         // La barre de titre est dessinée par Waves (`ui::titlebar`).
         .with_decorations(false).with_icon(window_icon())
         // La fenêtre reste opaque : c'est l'animation vers le mini-lecteur qui a besoin d'une surface transparente.
-        .with_transparent(true);
+        .with_transparent(true)
+        // En capsule, la grande fenêtre attend qu'on la demande.
+        .with_visible(!capsule);
     let options = eframe::NativeOptions { viewport, centered: true, renderer: eframe::Renderer::Glow, ..Default::default() };
     #[cfg(all(windows, feature = "capture"))]
     let options = eframe::NativeOptions {

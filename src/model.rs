@@ -1,19 +1,23 @@
 //! Objets musicaux, lus depuis les réponses JSON de l'API Web.
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Cover {
     pub small: Option<String>,
     pub large: Option<String>,
     /// La plus nette, pour le plein écran.
     pub full: Option<String>,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Named {
     pub name: String,
     pub id: String,
 }
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Track {
     pub uri: String,
     pub id: String,

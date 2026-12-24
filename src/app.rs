@@ -107,6 +107,8 @@ pub enum Action {
     /// Cherche une nouvelle version, ou installe celle qui est trouvée.
     UpdateCheck,
     UpdateGet,
+    /// Démarre, ou non, avec Windows.
+    Startup(bool),
     Quit,
 }
 #[derive(Default)]
@@ -210,6 +212,34 @@ impl Resume {
             None => json!({"uris": std::iter::once(t).chain(&now.queue).map(|t| t.uri.as_str()).collect::<Vec<_>>(), "position_ms": ms}),
         };
         Some(Self { body, uri: t.uri.clone(), ms, since: Instant::now() })
+    }
+}
+/// La musique en cours, gardée pour la prochaine ouverture.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    track: Track,
+    ms: u64,
+    context: Option<String>,
+    queue: Vec<Track>,
+    previous: Vec<Track>,
+}
+impl Kept {
+    fn path() -> PathBuf {
+        crate::config::data_dir().join("reprise.json")
+    }
+    fn new(n: &Now) -> Option<Self> {
+        let track = n.track.clone().filter(|t| t.uri.starts_with("spotify:track:") && !t.name.is_empty())?;
+        let some = |l: &[Track], n: usize| l.iter().take(n).cloned().collect();
+        Some(Self { track, ms: n.position(), context: n.context.clone(), queue: some(&n.queue, 50), previous: some(&n.previous, 10) })
+    }
+    fn load() -> Option<Self> {
+        serde_json::from_str(&std::fs::read_to_string(Self::path()).ok()?).ok()
+    }
+    fn put_back(self, n: &mut Now) {
+        // Arrêté sur les toutes dernières secondes : autant le reprendre du début.
+        let ms = if self.ms + 5000 > self.track.duration_ms { 0 } else { self.ms };
+        (n.track, n.queue, n.previous, n.context, n.playing) = (Some(self.track), self.queue, self.previous, self.context, false);
+        n.anchor(ms as f64);
     }
 }
 /// Ce qu'on attend de l'app Spotify une fois prête.
@@ -366,6 +396,15 @@ pub struct App {
     pub guide: Option<Guide>,
     /// Musique à reprendre quand Soloist aura été remplacé.
     resume: Option<Resume>,
+    /// Le titre affiché vient de la dernière fois : rien ne joue encore, « lecture » le reprendra.
+    held: bool,
+    /// Dessins après lesquels cacher la fenêtre, au démarrage en capsule.
+    hide_first: u8,
+    kept: Instant,
+    duck: Option<crate::duck::Duck>,
+    /// Démarré sans réseau : on réessaiera.
+    retry: Option<Instant>,
+    born: Instant,
     /// Dernier rappel d'expiration, pour ne pas insister.
     reminded: Option<Instant>,
     solo: Option<Soloist>,
@@ -504,6 +543,12 @@ impl App {
             guide: None,
             reminded: None,
             resume: None,
+            held: false,
+            hide_first: 0,
+            kept: Instant::now(),
+            duck: None,
+            retry: None,
+            born: Instant::now(),
             cfg,
             theme_from: th.clone(),
             theme_to: th.clone(),
@@ -642,6 +687,23 @@ impl App {
         } else {
             app.setup_media();
             app.resume();
+        }
+        if matches!(app.session, Session::In) && (!demo || std::env::var_os("WAVES_REPRISE").is_some()) {
+            if let Some(k) = Kept::load() {
+                k.put_back(&mut app.now);
+                app.held = true;
+            }
+        }
+        if std::env::args().any(|a| a == "--capsule") {
+            // Sans compte ou sans icône près de l'horloge, la capsule ne servirait à rien.
+            app.hidden = matches!(app.session, Session::In) && app.tray.is_some();
+            app.acts.push(if app.hidden { Action::Mini } else { Action::ShowWindow });
+            if app.hidden {
+                // La fenêtre se montre d'elle-même après son premier dessin : sous cape, on ne la voit pas,
+                // puis elle est vraiment cachée. `show_window` ôtera la cape.
+                ui::mini::cloak(app.hwnd, true);
+                app.hide_first = 3;
+            }
         }
         app
     }
@@ -920,12 +982,56 @@ impl App {
             self.toast(format!("Waves {} est installé. Les nouveautés sont dans Paramètres.", crate::install::VERSION), false);
         }
         if crate::install::settled() {
+            if self.cfg.startup.is_none() {
+                self.act_startup(true);
+            }
             // Le programme téléchargé finit d'abord d'inscrire la nouvelle version.
             std::thread::spawn(|| {
                 std::thread::sleep(Duration::from_secs(6));
                 crate::update::clean();
             });
         }
+    }
+    fn act_startup(&mut self, on: bool) {
+        self.cfg.startup = Some(on);
+        self.cfg.save();
+        std::thread::spawn(move || crate::install::startup(on));
+    }
+    /// Reprend le titre de la dernière fois, là où il en était. `step` : passe d'abord au suivant ou au précédent.
+    fn take_up(&mut self, step: Option<bool>) {
+        if let Some(next) = step {
+            self.now.skip(next, false);
+            self.now.anchor(0.0);
+        }
+        let Some(x) = Resume::new(&self.now) else { return };
+        self.held = false;
+        if !self.demo && self.on_this_pc() && !self.uses_app() && matches!(self.solo_state, SoloState::Starting | SoloState::Pairing) {
+            // Le lecteur s'ouvre encore : la musique partira dès qu'il sera prêt.
+            self.resume = Some(x);
+            return self.toast("Le lecteur démarre, la musique arrive.", false);
+        }
+        self.start_playback(x.body, Some(x.uri), None);
+        self.now.anchor(x.ms as f64);
+    }
+    /// Garde de quoi reprendre à la prochaine ouverture.
+    fn keep(&mut self) {
+        self.kept = Instant::now();
+        if self.held || (self.demo && std::env::var_os("WAVES_REPRISE").is_none()) {
+            return;
+        }
+        if let Some(t) = Kept::new(&self.now).and_then(|k| serde_json::to_string(&k).ok()) {
+            let _ = crate::config::write_atomic(&Kept::path(), &t);
+        }
+    }
+    /// Baisse la musique de ce PC quand quelqu'un parle sur Discord.
+    fn mind_voices(&mut self) {
+        let real = !self.demo || cfg!(feature = "capture") && std::env::var_os("WAVES_VOIX").is_some();
+        if !self.cfg.duck || !real {
+            self.duck = None;
+            return;
+        }
+        let active = self.now.playing && self.on_this_pc();
+        self.duck.get_or_insert_with(crate::duck::Duck::start).set(active, self.cfg.duck_to);
     }
     /// Cherche de temps en temps une version plus récente, sans déranger.
     fn seek_update(&mut self) {
@@ -1129,6 +1235,7 @@ impl App {
     }
 
     fn start_playback(&mut self, body: Value, fallback: Option<String>, first: Option<Track>) {
+        self.held = false;
         if let Some(t) = first {
             self.now.chosen(t.clone());
             self.track_changed(&t);
@@ -1307,6 +1414,9 @@ impl App {
     }
     /// La file peut venir sans pochettes : on complète les titres qu'un clic peut amener.
     fn on_queue(&mut self, current: Option<String>, queue: Vec<Track>, previous: Option<Vec<Track>>) {
+        if self.held {
+            return;
+        }
         let known: Vec<Track> = self.now.queue.iter().chain(&self.now.previous).chain(&self.now.track).filter(|t| t.cover.large.is_some()).cloned().collect();
         if !self.now.follow(current.as_deref(), queue, previous) {
             // Faite pour un titre déjà passé. Une fois le titre confirmé, on en demande une autre.
@@ -1431,6 +1541,11 @@ impl App {
                 self.now.context = None;
                 self.start_playback(json!({"uris": uris}), Some(first.uri.clone()), Some(first));
             },
+            Action::Toggle if self.held => self.take_up(None),
+            Action::Next | Action::Previous if self.held => self.take_up(Some(matches!(a, Action::Next))),
+            // Rien ne joue : on choisit seulement d'où reprendre.
+            Action::Seek(ms) if self.held => self.now.anchor(ms as f64),
+            Action::Startup(on) => self.act_startup(on),
             Action::Toggle => {
                 if self.now.track.is_none() {
                     return self.toast("Choisis d'abord un titre.", false);
@@ -2170,6 +2285,15 @@ impl App {
     fn failed(&mut self, e: ApiError) {
         match e {
             ApiError::LoggedOut => self.logout(Some(e.to_string())),
+            // Au démarrage de Windows, le réseau arrive souvent après Waves.
+            ApiError::Net if self.me.id.is_empty() && matches!(self.session, Session::In) => {
+                if self.retry.is_none() {
+                    self.retry = Some(Instant::now() + Duration::from_secs(6));
+                    if self.born.elapsed() > Duration::from_secs(60) {
+                        self.toast(e.to_string(), true);
+                    }
+                }
+            }
             e => self.toast(e.to_string(), true),
         }
     }
@@ -2429,6 +2553,19 @@ impl App {
     }
     fn on_solo(&mut self, e: soloist::Event) {
         use soloist::Event as E;
+        if self.held {
+            match &e {
+                // La musique est partie d'ailleurs, par exemple du téléphone : elle passe avant le souvenir.
+                E::Status(s) if s == "playing" => {
+                    self.held = false;
+                    if let Some(s) = &self.solo {
+                        s.send("get_state", Value::Null);
+                    }
+                }
+                E::Item(_) | E::Position { .. } | E::Status(_) | E::Options { .. } | E::Context(_) | E::Queue { .. } => return,
+                _ => {}
+            }
+        }
         match e {
             E::Connected => {
                 self.solo_state = SoloState::Pairing;
@@ -2487,6 +2624,10 @@ impl App {
         if self.solo_active || Instant::now() < self.hold {
             return;
         }
+        if self.held && !r.as_ref().is_some_and(|r| r.playing) {
+            return;
+        }
+        self.held = false;
         let Some(r) = r else {
             self.now.playing = false;
             return;
@@ -2553,6 +2694,14 @@ impl App {
             self.ytdlp = video::find_ytdlp(self.cfg.ytdlp_path.as_ref());
         }
         self.tell_discord();
+        self.mind_voices();
+        if self.kept.elapsed() > Duration::from_secs(if self.now.playing { 15 } else { 60 }) {
+            self.keep();
+        }
+        if self.retry.is_some_and(|t| now >= t) {
+            self.retry = None;
+            self.enter();
+        }
         self.seek_update();
         if self.view != View::Settings {
             self.discord_wait = None;
@@ -2854,6 +3003,24 @@ mod tests {
         assert_eq!((x.body["uris"].as_array().unwrap().len(), &x.body["uris"][0]), (4, &json!(list[0].uri)));
     }
     #[test]
+    fn retrouve_la_musique_d_hier() {
+        let list = crate::demo::tracks(0, 60);
+        let mut n = Now::new(50);
+        assert!(Kept::new(&n).is_none());
+        (n.track, n.queue, n.context) = (Some(list[0].clone()), list[1..].to_vec(), Some("spotify:playlist:p".into()));
+        n.playing = false;
+        n.anchor(61_000.0);
+        let text = serde_json::to_string(&Kept::new(&n).unwrap()).unwrap();
+        let mut m = Now::new(50);
+        serde_json::from_str::<Kept>(&text).unwrap().put_back(&mut m);
+        assert_eq!((m.track.as_ref(), m.position(), m.queue.len(), m.playing), (Some(&list[0]), 61_000, 50, false));
+        assert_eq!(Resume::new(&m).unwrap().body, json!({"context_uri": "spotify:playlist:p", "offset": {"uri": list[0].uri}, "position_ms": 61_000}));
+        // Arrêtée à la toute fin : elle reprend du début.
+        n.anchor(list[0].duration_ms as f64 - 1000.0);
+        Kept::new(&n).unwrap().put_back(&mut m);
+        assert_eq!(m.position(), 0);
+    }
+    #[test]
     fn ordre_garde_apres_rechargement() {
         let order: Vec<String> = ["c", "a", "supprimee", "b"].map(Into::into).into();
         let mut l = lists("abNc");
@@ -2889,6 +3056,12 @@ impl eframe::App for App {
         fx::set_speed(&ctx, self.th.animation);
         self.preload();
         self.notice_way(&ctx);
+        if self.hide_first > 0 {
+            self.hide_first -= 1;
+            if self.hide_first == 0 && self.hidden {
+                ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(false));
+            }
+        }
         self.run_windows(&ctx);
         if self.hidden || self.minimized {
             // Seule la petite fenêtre est à l'écran : inutile de composer la grande.
@@ -2946,6 +3119,9 @@ impl eframe::App for App {
         // Rien ne reste à l'écran pendant que le lecteur s'arrête.
         ui::mini::cloak(self.hwnd, true);
         ui::mini::cloak_titled(ui::island::TITLE);
+        // Le volume est rendu avant que le lecteur ne parte.
+        self.duck = None;
+        self.keep();
         self.save_theme();
         self.cfg.save();
         self.solo = None;

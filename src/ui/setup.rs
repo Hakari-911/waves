@@ -206,6 +206,20 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
             None => {}
         }
 
+        ui.add_space(6.0);
+        if toggle(ui, &th, &mut app.cfg.duck, "Baisser la musique quand quelqu'un parle sur Discord") {
+            app.acts.push(Action::SaveConfig);
+        }
+        if app.cfg.duck {
+            ui.horizontal(|ui| {
+                ui.label("Volume gardé");
+                if segmented(ui, &th, &mut app.cfg.duck_to, &[(60, "60 %"), (35, "35 %"), (15, "15 %")]) {
+                    app.acts.push(Action::SaveConfig);
+                }
+            });
+        }
+        dim(ui, &th, "Waves lit seulement le niveau sonore de Discord. Il n'écoute et n'enregistre aucune voix.");
+
         section(ui, "Vidéos");
         ui.horizontal(|ui| {
             let ok = app.ytdlp.is_some();
@@ -219,8 +233,17 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
         });
         dim(ui, &th, "La reconnaissance envoie une empreinte du son au service Shazam, jamais la vidéo ni ton compte. Cet accès n'est pas officiel et peut cesser de marcher.");
 
-        section(ui, "Réduire et fermer");
+        section(ui, "Démarrer, réduire et fermer");
+        if crate::install::settled() {
+            let mut on = app.cfg.startup.unwrap_or(false);
+            if toggle(ui, &th, &mut on, "Démarrer avec Windows, en capsule") {
+                app.acts.push(Action::Startup(on));
+            }
+        }
         if toggle(ui, &th, &mut app.cfg.mini_auto, "Passer en capsule quand je réduis Waves") {
+            app.acts.push(Action::SaveConfig);
+        }
+        if toggle(ui, &th, &mut app.cfg.tuck, "Rentrer la capsule dans le bord quand un jeu est en plein écran") {
             app.acts.push(Action::SaveConfig);
         }
         if toggle(ui, &th, &mut app.cfg.close_hides, "Garder la musique quand je ferme la fenêtre") {

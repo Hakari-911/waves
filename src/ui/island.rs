@@ -3,7 +3,8 @@
 //! Il a trois tailles. Au repos, une capsule fine ; à chaque nouveau titre, une annonce de quelques
 //! secondes ; sous la souris, une carte avec la pochette et les commandes. La fenêtre, transparente, a
 //! toujours la taille de la carte : seul le dessin grandit, sans jamais redimensionner de fenêtre. Une
-//! région de Windows laisse passer les clics autour de la capsule.
+//! région de Windows laisse passer les clics autour de la capsule. Pendant un jeu en plein écran, elle
+//! s'enfonce dans le bord : il n'en reste qu'une languette.
 use super::*;
 use crate::app::App;
 use eframe::egui::{Pos2, ViewportBuilder, ViewportId};
@@ -13,6 +14,8 @@ pub const TITLE: &str = "Waves - mini-lecteur";
 pub const REST: Vec2 = vec2(216.0, 36.0);
 const NEWS: Vec2 = vec2(300.0, 60.0);
 const OPEN: Vec2 = vec2(420.0, 160.0);
+/// Pendant un jeu ; seule la moitié dépasse du bord.
+const TUCK: Vec2 = vec2(112.0, 36.0);
 /// Distance au bord de l'écran.
 const GAP: f32 = 8.0;
 /// La carte, l'ombre, le rebond, et la place des bulles d'aide.
@@ -43,6 +46,13 @@ impl Spring {
         }
         if (to - self.x).abs() < 0.2 && self.v.abs() < 6.0 {
             (self.x, self.v) = (to, 0.0);
+        }
+    }
+    /// Sans rebond, pour une valeur entre 0 et 1.
+    fn glide(&mut self, to: f32, dt: f32, speed: f32) {
+        self.x += (to - self.x) * if speed <= 0.0 { 1.0 } else { 1.0 - (-dt * 11.0 / speed).exp() };
+        if (to - self.x).abs() < 0.004 {
+            self.x = to;
         }
     }
 }
@@ -78,8 +88,10 @@ impl Spot {
     }
 }
 /// Le dessin dans la fenêtre : il grandit depuis le bord où il est posé.
-fn shape(size: Vec2, bottom: bool) -> Rect {
-    let y = if bottom { WINDOW.y - GAP - size.y } else { GAP };
+/// `sink` : 0, posé ; 1, à moitié rentré dans le bord.
+fn shape(size: Vec2, bottom: bool, sink: f32) -> Rect {
+    let down = sink * (GAP + TUCK.y / 2.0);
+    let y = if bottom { WINDOW.y - GAP - size.y + down } else { GAP - down };
     Rect::from_min_size(pos2((WINDOW.x - size.x) / 2.0, y), size)
 }
 pub fn radius(h: f32) -> f32 {
@@ -99,6 +111,11 @@ fn between(v: f32, from: f32, to: f32) -> f32 {
 pub struct Island {
     w: Spring,
     h: Spring,
+    sink: Spring,
+    /// Une app est en plein écran sur cet écran ; sa fenêtre, et le dernier regard.
+    tucked: bool,
+    game: isize,
+    looked: Option<Instant>,
     open: bool,
     /// Depuis quand la souris demande l'inverse de `open`.
     asked: Option<Instant>,
@@ -114,12 +131,12 @@ pub struct Island {
 impl Default for Island {
     fn default() -> Self {
         let s = |x| Spring { x, v: 0.0 };
-        Self { w: s(REST.x), h: s(REST.y), open: false, asked: None, seen: None, news: None, spot: Spot::default(), at: Pos2::ZERO, sent: None, grab: None, region: None }
+        Self { w: s(REST.x), h: s(REST.y), sink: s(0.0), tucked: false, game: 0, looked: None, open: false, asked: None, seen: None, news: None, spot: Spot::default(), at: Pos2::ZERO, sent: None, grab: None, region: None }
     }
 }
 impl Island {
     fn shape(&self) -> Rect {
-        shape(vec2(self.w.x, self.h.x.max(20.0)), self.spot.bottom)
+        shape(vec2(self.w.x, self.h.x.max(20.0)), self.spot.bottom, self.sink.x)
     }
     /// Place du dessin sur l'écran, en pixels réels.
     pub fn on_screen(&self, ppp: f32) -> Rect {
@@ -134,8 +151,9 @@ impl Island {
             self.asked = None;
             return;
         }
-        let wait = if inside { 0.09 } else { 0.32 } - self.asked.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
-        if wait <= 0.0 || (inside && pressed) {
+        // En jeu, la souris passe souvent par le bord : il faut s'y arrêter vraiment.
+        let wait = if inside { if self.tucked { 0.7 } else { 0.09 } } else { 0.32 } - self.asked.get_or_insert_with(Instant::now).elapsed().as_secs_f32();
+        if wait <= 0.0 || (inside && pressed && !self.tucked) {
             (self.open, self.asked) = (inside, None);
         } else {
             ctx.request_repaint_after_secs(wait);
@@ -156,13 +174,14 @@ fn playing(app: &App) -> String {
 fn spot(app: &App, ppp: f32) -> Spot {
     let p = app.cfg.island_at.map(|[x, y]| pos2(x, y));
     // Un écran débranché : l'îlot revient en haut de celui de la grande fenêtre.
-    match p.and_then(|p| area(Some(p), 0)) {
+    let whole = app.island.tucked;
+    match p.and_then(|p| area(Some(p), 0, whole)) {
         Some(a) => Spot::near(p, a, ppp),
-        None => Spot::near(None, area(None, app.hwnd).unwrap_or([0.0, 0.0, 1920.0, 1040.0]), ppp),
+        None => Spot::near(None, area(None, app.hwnd, whole).unwrap_or([0.0, 0.0, 1920.0, 1040.0]), ppp),
     }
 }
 #[cfg(windows)]
-fn area(p: Option<Pos2>, hwnd: isize) -> Option<[f32; 4]> {
+fn area(p: Option<Pos2>, hwnd: isize, whole: bool) -> Option<[f32; 4]> {
     use windows_sys::Win32::{Foundation::POINT, Graphics::Gdi::*};
     // SAFETY : la structure est faite d'entiers et sa taille est donnée ; une fenêtre inconnue rend l'écran principal.
     unsafe {
@@ -172,11 +191,13 @@ fn area(p: Option<Pos2>, hwnd: isize) -> Option<[f32; 4]> {
         };
         let mut i: MONITORINFO = std::mem::zeroed();
         i.cbSize = size_of::<MONITORINFO>() as u32;
-        (!m.is_null() && GetMonitorInfoW(m, &mut i) != 0).then(|| [i.rcWork.left, i.rcWork.top, i.rcWork.right, i.rcWork.bottom].map(|v| v as f32))
+        // Un jeu recouvre aussi la barre des tâches.
+        let r = if whole { &raw const i.rcMonitor } else { &raw const i.rcWork };
+        (!m.is_null() && GetMonitorInfoW(m, &mut i) != 0).then(|| { let r = r.read(); [r.left, r.top, r.right, r.bottom].map(|v| v as f32) })
     }
 }
 #[cfg(not(windows))]
-fn area(_: Option<Pos2>, _: isize) -> Option<[f32; 4]> {
+fn area(_: Option<Pos2>, _: isize, _: bool) -> Option<[f32; 4]> {
     None
 }
 /// La souris sur l'écran. Dans la fenêtre, sa place changerait à mesure qu'on déplace la fenêtre.
@@ -195,6 +216,48 @@ fn cursor() -> Option<Pos2> {
 #[cfg(not(windows))]
 fn cursor() -> Option<Pos2> {
     None
+}
+/// Fenêtre en plein écran là où est l'îlot, 0 s'il n'y en a pas. `before` : celle du dernier regard, qui
+/// compte encore quand l'utilisateur va sur un autre écran.
+#[cfg(windows)]
+fn game(at: Pos2, before: isize) -> isize {
+    use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::*};
+    // SAFETY : chaque structure est à nous et sa taille est donnée ; une fenêtre disparue fait échouer l'appel.
+    unsafe {
+        let here = MonitorFromPoint(POINT { x: at.x as i32, y: at.y as i32 }, MONITOR_DEFAULTTONEAREST);
+        let mut m: MONITORINFO = std::mem::zeroed();
+        m.cbSize = size_of::<MONITORINFO>() as u32;
+        if GetMonitorInfoW(here, &mut m) == 0 {
+            return 0;
+        }
+        let covers = |w: HWND| {
+            let (mut r, mut pid, mut name) = (RECT { left: 0, top: 0, right: 0, bottom: 0 }, 0, [0u16; 64]);
+            if w.is_null() || IsWindowVisible(w) == 0 || IsIconic(w) != 0 || GetWindowRect(w, &mut r) == 0 {
+                return false;
+            }
+            GetWindowThreadProcessId(w, &mut pid);
+            let n = GetClassNameW(w, name.as_mut_ptr(), 64).max(0) as usize;
+            // Le bureau couvre l'écran lui aussi, et une fenêtre agrandie quand la barre des tâches se cache.
+            let desk = ["Progman", "WorkerW", "Shell_TrayWnd", "XamlExplorerHostIslandWindow"].contains(&String::from_utf16_lossy(&name[..n]).as_str());
+            let framed = IsZoomed(w) != 0 && GetWindowLongW(w, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
+            let s = m.rcMonitor;
+            pid != GetCurrentProcessId() && !desk && !framed && r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom
+        };
+        let front = GetForegroundWindow();
+        #[cfg(feature = "capture")]
+        let front = std::env::var_os("WAVES_JEU").map_or(front, |p| std::fs::read_to_string(p).ok().and_then(|t| t.trim().parse::<isize>().ok()).unwrap_or(0) as _);
+        if covers(front) {
+            front as isize
+        } else if !front.is_null() && MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) != here && covers(before as _) {
+            before
+        } else {
+            0
+        }
+    }
+}
+#[cfg(not(windows))]
+fn game(_: Pos2, _: isize) -> isize {
+    0
 }
 #[cfg(windows)]
 fn move_to(hwnd: isize, p: Pos2) {
@@ -265,6 +328,19 @@ fn advance(app: &mut App, ctx: &egui::Context) {
     let dt = ctx.input(|i| i.stable_dt).min(0.05);
     let uri = playing(app);
     let busy = app.problem().is_some() || app.volume_seen.is_some_and(|t| t.elapsed().as_millis() < 900);
+    // Un jeu en plein écran ? Le regard ne coûte presque rien, deux fois par seconde.
+    let tuck = app.cfg.tuck;
+    let i = &mut app.island;
+    if i.looked.is_none_or(|t| t.elapsed().as_millis() > 450) {
+        i.looked = Some(Instant::now());
+        i.game = if tuck { game(i.on_screen(ppp).center(), i.game) } else { 0 };
+        if i.tucked != (i.game != 0) {
+            i.tucked = i.game != 0;
+            // Le jeu qui s'ouvre passe devant tout : la languette se remet au premier plan.
+            mini::raise(TITLE);
+        }
+    }
+    ctx.request_repaint_after_secs(0.5);
     let here = if app.island.grab.is_none() { Some(spot(app, ppp)) } else { None };
     let i = &mut app.island;
     if i.seen.as_ref() != Some(&uri) {
@@ -281,10 +357,13 @@ fn advance(app: &mut App, ctx: &egui::Context) {
     if busy {
         ctx.request_repaint_after_secs(0.25);
     }
-    let to = if i.open { OPEN } else if news > 0.0 || busy { NEWS } else { REST };
+    // En jeu, pas d'annonce : la languette reste discrète.
+    let to = if i.open { OPEN } else if i.tucked { TUCK } else if news > 0.0 || busy { NEWS } else { REST };
+    let down = f32::from(i.tucked && !i.open);
     i.w.step(to.x, dt, speed);
     i.h.step(to.y, dt, speed);
-    if (i.w.x, i.h.x) != (to.x, to.y) {
+    i.sink.glide(down, dt, speed);
+    if (i.w.x, i.h.x, i.sink.x) != (to.x, to.y, down) {
         ctx.request_repaint();
     }
 
@@ -298,7 +377,7 @@ fn advance(app: &mut App, ctx: &egui::Context) {
             i.grab = None;
             let center = i.on_screen(ppp).center();
             let p = cursor().unwrap_or(center);
-            if let Some(a) = area(Some(p), 0) {
+            if let Some(a) = area(Some(p), 0, false) {
                 let new = Spot::near(Some(pos2(center.x, p.y)), a, ppp);
                 // En changeant de bord, le dessin change de place dans la fenêtre, pas sur l'écran.
                 let old = i.shape().top();
@@ -333,15 +412,20 @@ fn advance(app: &mut App, ctx: &egui::Context) {
     }
     // La zone ne change qu'au début et à la fin d'un mouvement : Windows redessine à chaque fois.
     let level = |w: f32| if w > NEWS.x + 8.0 { 2 } else if w > REST.x + 1.0 { 1 } else { 0u8 };
-    let region = Some((level(i.w.x).max(level(to.x)), i.spot.bottom, ppp.to_bits()));
+    // 3 : la languette, une fois rentrée.
+    let size = if i.sink.x == 1.0 && i.w.x == TUCK.x { 3 } else { level(i.w.x).max(level(to.x)) };
+    let region = Some((size, i.spot.bottom, ppp.to_bits()));
     if i.region != region {
-        let r = match level(i.w.x).max(level(to.x)) {
-            0 => shape(REST, i.spot.bottom).expand(3.0),
-            1 => shape(NEWS, i.spot.bottom).expand(8.0),
+        let r = match size {
+            3 => shape(TUCK, i.spot.bottom, 1.0).expand(2.0),
+            0 => shape(REST, i.spot.bottom, 0.0).expand(3.0),
+            1 => shape(NEWS, i.spot.bottom, 0.0).expand(8.0),
             _ => Rect::from_min_size(Pos2::ZERO, WINDOW),
         };
         // Sans le bord : Windows y trace une ligne claire d'un pixel.
-        set_region(hwnd, r.intersect(Rect::from_min_size(Pos2::ZERO, WINDOW).shrink(2.0)) * ppp);
+        // La languette touche le bord : elle ne peut pas s'en passer.
+        let edge = if size == 3 { 0.0 } else { 2.0 };
+        set_region(hwnd, r.intersect(Rect::from_min_size(Pos2::ZERO, WINDOW).shrink(edge)) * ppp);
         i.region = region;
     }
 }
@@ -397,7 +481,7 @@ fn visible(mut c: Color32) -> Color32 {
 }
 
 /// Petites barres qui dansent pendant la lecture et se posent en pause.
-fn bars(ui: &Ui, r: Rect, color: Color32, playing: bool, speed: f32) {
+fn bars(ui: &Ui, r: Rect, color: Color32, playing: bool, speed: f32, fps: f32) {
     let on = ui.ctx().animate_bool_with_time(ui.scope_id().with("barres"), playing, 0.3 * speed);
     let t = ui.input(|i| i.time) as f32;
     let moving = playing && speed > 0.0;
@@ -411,7 +495,7 @@ fn bars(ui: &Ui, r: Rect, color: Color32, playing: bool, speed: f32) {
         ui.painter().rect_filled(b, CornerRadius::same(2), color.gamma_multiply(0.55 + 0.45 * on));
     }
     if moving {
-        ui.ctx().request_repaint_after_secs(1.0 / 24.0);
+        ui.ctx().request_repaint_after_secs(1.0 / fps);
     }
 }
 
@@ -420,13 +504,19 @@ fn bars(ui: &Ui, r: Rect, color: Color32, playing: bool, speed: f32) {
 pub fn content(app: &mut App, ui: &mut Ui, s: Rect, live: bool) {
     let th = palette(&app.th);
     let track = app.now.track.clone();
+    let sink = if live { app.island.sink.x } else { 0.0 };
     let h = s.height();
     let size = cover_size(h);
     let img = Rect::from_min_size(s.min + vec2(((h - size) / 2.0).max(6.0) + 4.0 * between(h, REST.y, REST.y + 1.0).min(1.0 - between(h, NEWS.y, OPEN.y)), (h - size) / 2.0), Vec2::splat(size));
     let art = track.as_ref().map(|t| t.cover.clone()).unwrap_or_default();
     // La petite image suffit au repos ; elle sert aussi en attendant la grande.
     let url = if size > 50.0 && art.large.as_deref().is_some_and(|u| app.images.get(u).is_some()) { art.large.as_deref() } else { art.small.as_deref().or(art.large.as_deref()) };
-    cover(ui, &mut app.images, &th, url, img, false, icon::MUSIC_NOTE);
+    // À moitié rentré, la pochette serait coupée : elle s'efface.
+    if sink < 0.6 {
+        let mut c = ui.new_child(egui::UiBuilder::new().id_salt("pochette").max_rect(s));
+        c.multiply_opacity(1.0 - between(sink, 0.1, 0.6));
+        cover(&c, &mut app.images, &th, url, img, false, icon::MUSIC_NOTE);
+    }
     let glow = visible(url.and_then(|u| app.images.tint(u)).unwrap_or(th.primary.0));
 
     let name = track.as_ref().map_or("Rien en lecture", |t| t.name.as_str());
@@ -451,10 +541,17 @@ pub fn content(app: &mut App, ui: &mut Ui, s: Rect, live: bool) {
 
     // Au repos et en annonce.
     let small = 1.0 - between(h, NEWS.y + 4.0, NEWS.y + 34.0);
+    if sink > 0.4 {
+        // La languette : seulement les barres, dans la moitié qui dépasse.
+        let c = child(ui, "languette", between(sink, 0.4, 1.0));
+        let y = if app.island.spot.bottom { s.top() + TUCK.y * 0.25 } else { s.bottom() - TUCK.y * 0.25 };
+        bars(&c, Rect::from_center_size(pos2(s.center().x, y), vec2(24.0, 10.0)), glow, app.now.playing, app.th.animation, 12.0);
+    }
+    let small = small * (1.0 - between(sink, 0.1, 0.6));
     if small > 0.0 {
         let mut c = child(ui, "capsule", small);
         let r = Rect::from_center_size(pos2(s.right() - 16.0 - 11.0, s.center().y), vec2(22.0, 16.0 + 6.0 * between(h, REST.y, NEWS.y)));
-        bars(&c, r, glow, app.now.playing, app.th.animation);
+        bars(&c, r, glow, app.now.playing, app.th.animation, 24.0);
         let two = between(h, REST.y + 8.0, NEWS.y - 4.0);
         c.set_opacity(opacity * small * k);
         let at = |y: f32| Rect::from_min_max(pos2(img.right() + 10.0, s.center().y + y - 10.0), pos2(r.left() - 10.0, s.center().y + y + 10.0)).translate(shift);
@@ -564,10 +661,20 @@ mod tests {
     #[test]
     fn grandit_depuis_son_bord() {
         for bottom in [false, true] {
-            let (a, b) = (shape(REST, bottom), shape(OPEN, bottom));
+            let (a, b) = (shape(REST, bottom, 0.0), shape(OPEN, bottom, 0.0));
             assert!(b.contains_rect(a) && Rect::from_min_size(Pos2::ZERO, WINDOW).contains_rect(b));
             assert_eq!(if bottom { a.bottom() - b.bottom() } else { a.top() - b.top() }, 0.0);
         }
+    }
+    #[test]
+    fn s_enfonce_a_moitie() {
+        let all = Rect::from_min_size(Pos2::ZERO, WINDOW);
+        for bottom in [false, true] {
+            let t = shape(TUCK, bottom, 1.0);
+            assert_eq!(t.intersect(all).height(), TUCK.y / 2.0, "la moitié dépasse");
+            assert_eq!(if bottom { t.intersect(all).bottom() == all.bottom() } else { t.intersect(all).top() == 0.0 }, true, "elle touche le bord");
+        }
+        assert!(TUCK.x < REST.x * 0.6);
     }
     #[test]
     fn la_pochette_grandit_sans_saut() {

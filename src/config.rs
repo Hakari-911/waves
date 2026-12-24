@@ -39,6 +39,13 @@ pub struct Config {
     pub island_at: Option<[f32; 2]>,
     /// Le mini-lecteur s'ouvre seul quand la fenêtre est réduite.
     pub mini_auto: bool,
+    /// Baisse la musique quand quelqu'un parle sur Discord, à ce volume en %.
+    pub duck: bool,
+    pub duck_to: u8,
+    /// Démarre avec Windows, en capsule. `None` : pas encore inscrit.
+    pub startup: Option<bool>,
+    /// Enfonce la capsule dans le bord quand une app est en plein écran.
+    pub tuck: bool,
     /// Cherche les nouvelles versions.
     pub updates: bool,
     /// Paroles en plein écran, dans la version qui les a.
@@ -72,6 +79,10 @@ impl Default for Config {
             close_hides: false,
             island_at: None,
             mini_auto: true,
+            duck: true,
+            duck_to: 35,
+            startup: None,
+            tuck: true,
             updates: true,
             lyrics: false,
             discord: false,

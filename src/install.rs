@@ -116,18 +116,34 @@ const FORGET: &str = r#"
 $dirs = if($env:WAVES_RACCOURCIS){ "$env:WAVES_RACCOURCIS\menu","$env:WAVES_RACCOURCIS\bureau" } else { [Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('Desktop') }
 $sh=New-Object -ComObject WScript.Shell
 foreach($d in $dirs){ $f="$d\Waves.lnk"; if((Test-Path $f) -and $sh.CreateShortcut($f).TargetPath -eq "$env:WAVES_ICI\WavesMusic.exe"){ Remove-Item $f -Force } }
+Remove-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' $env:WAVES_CLE -ErrorAction SilentlyContinue
 Remove-Item "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$env:WAVES_CLE" -Recurse -Force -ErrorAction SilentlyContinue
 "#;
 fn script(text: &str, home: &Path, first: bool) -> std::io::Result<bool> {
     let mut c = Command::new("powershell");
     c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", text]);
-    c.env("WAVES_ICI", home).env("WAVES_NUMERO", VERSION).env("WAVES_CLE", if essay("WAVES_PROGRAMMES").is_some() { "WavesEssai" } else { "Waves" });
+    c.env("WAVES_ICI", home).env("WAVES_NUMERO", VERSION).env("WAVES_CLE", key());
     match essay("WAVES_RACCOURCIS") { Some(d) => c.env("WAVES_RACCOURCIS", d), None => c.env_remove("WAVES_RACCOURCIS") };
     if first { c.env("WAVES_PREMIER", "1") } else { c.env_remove("WAVES_PREMIER") };
     crate::soloist::hidden(&mut c).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success())
 }
 fn register(home: &Path, first: bool) -> std::io::Result<bool> {
     script(REGISTER, home, first)
+}
+fn key() -> &'static str {
+    if essay("WAVES_PROGRAMMES").is_some() { "WavesEssai" } else { "Waves" }
+}
+/// Inscrit ou retire Waves des programmes lancés avec Windows. Le Gestionnaire des tâches garde le dernier mot.
+pub fn startup(on: bool) -> bool {
+    let Some(exe) = home().map(|h| h.join(EXE)).filter(|_| settled()) else { return false };
+    let mut c = Command::new("reg");
+    let run = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    if on {
+        c.args(["add", run, "/v", key(), "/t", "REG_SZ", "/f", "/d"]).arg(format!("\"{}\" --capsule", exe.display()));
+    } else {
+        c.args(["delete", run, "/v", key(), "/f"]);
+    }
+    crate::soloist::hidden(&mut c).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
 }
 /// Retire le programme et ses raccourcis. Les réglages, eux, restent.
 pub fn remove(leave: impl Fn() -> bool) {
@@ -144,27 +160,35 @@ pub fn remove(leave: impl Fn() -> bool) {
     let _ = std::fs::remove_dir(&home);
 }
 
+/// Un Waves est-il déjà ouvert ?
+#[cfg(windows)]
+pub fn open(mutex: &str) -> bool {
+    use windows_sys::Win32::{Foundation::*, System::Threading::*};
+    let name: Vec<u16> = mutex.encode_utf16().chain([0]).collect();
+    // SAFETY : le nom est terminé par zéro, et la poignée est rendue aussitôt.
+    unsafe {
+        let m = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
+        if !m.is_null() {
+            CloseHandle(m);
+        }
+        !m.is_null()
+    }
+}
+#[cfg(not(windows))]
+pub fn open(_: &str) -> bool {
+    false
+}
 /// Demande au Waves ouvert de laisser la place, et attend qu'il l'ait fait. Vrai s'il n'y en a plus.
 #[cfg(windows)]
 pub fn make_room(mutex: &str) -> bool {
     use windows_sys::Win32::{Foundation::*, System::Threading::*};
-    let wide = |t: &str| t.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let open = || {
-        // SAFETY : le nom est terminé par zéro, et la poignée est rendue aussitôt.
-        unsafe {
-            let m = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, wide(mutex).as_ptr());
-            if !m.is_null() {
-                CloseHandle(m);
-            }
-            !m.is_null()
-        }
-    };
-    if !open() {
+    if !open(mutex) {
         return true;
     }
+    let name: Vec<u16> = LEAVE_EVENT.encode_utf16().chain([0]).collect();
     // SAFETY : comme ci-dessus.
     unsafe {
-        let e = OpenEventW(EVENT_MODIFY_STATE, 0, wide(LEAVE_EVENT).as_ptr());
+        let e = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
         if e.is_null() {
             return false;
         }
@@ -172,10 +196,10 @@ pub fn make_room(mutex: &str) -> bool {
         CloseHandle(e);
     }
     let until = Instant::now() + Duration::from_secs(8);
-    while open() && Instant::now() < until {
+    while open(mutex) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(60));
     }
-    !open()
+    !open(mutex)
 }
 #[cfg(not(windows))]
 pub fn make_room(_: &str) -> bool {
