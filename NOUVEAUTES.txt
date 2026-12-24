@@ -1,0 +1,9 @@
+Ajouté
+- Page « Update log » dans Paramètres : une case à ouvrir par version, avec ce qui a été ajouté, modifié, corrigé et retiré
+- Le même journal sur la page GitHub de Waves
+
+Modifié
+- Après une mise à jour, Paramètres s'ouvre directement sur l'Update log
+
+Retiré
+- Les « Nouveautés » de la page Version et aide, remplacées par l'Update log
