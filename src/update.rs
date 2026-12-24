@@ -106,6 +106,21 @@ mod tests {
         assert_eq!(newest(refs).as_deref(), Some("v1.10.0"));
         assert!(newest("").is_none());
     }
+    /// Demande Internet et le dépôt réglé dans `.cargo/config.toml`. À lancer avec `WAVES_DATA` vers un dossier d'essai.
+    #[test]
+    #[ignore = "demande Internet et l'accès au dépôt"]
+    fn vrai_depot() {
+        assert!(std::env::var_os("WAVES_DATA").is_some());
+        let repo = repo().unwrap();
+        let tag = check(&repo, "0.0.1").unwrap().expect("une version publiée");
+        assert_eq!(check(&repo, &tag), Ok(None));
+        let exe = get(&repo, &tag).unwrap();
+        assert!(exe.with_file_name(NOTES).is_file());
+        println!("{tag} : {} octets", std::fs::metadata(&exe).unwrap().len());
+        wipe(&dir());
+        assert!(!exe.exists());
+        assert!(check("https://github.com/Hakari-911/n-existe-pas-81723.git", "0.0.1").unwrap_err().contains("accès"));
+    }
     #[test]
     fn explique_les_refus() {
         assert!(reason("fatal: unable to access 'https://x': Could not resolve host: github.com").contains("Internet"));
