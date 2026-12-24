@@ -3,6 +3,7 @@
 mod api;
 mod app;
 mod auth;
+mod changelog;
 mod clipboard;
 mod config;
 mod demo;

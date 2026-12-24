@@ -189,7 +189,7 @@ pub fn player_notice(ui: &mut Ui, cx: &mut Cx, st: &SoloState, choice: Option<(P
 }
 
 /// Les pages, dans l'ordre de la colonne.
-pub const PAGES: [(SetPage, &str, &str, &str); 8] = [
+pub const PAGES: [(SetPage, &str, &str, &str); 9] = [
     (SetPage::Sound, icon::SPEAKER_HIGH, "Son", "Ce qui joue la musique sur ce PC."),
     (SetPage::Window, icon::APP_WINDOW, "Fenêtre et capsule", "Démarrer, réduire, fermer, et taille de l'interface."),
     (SetPage::Full, icon::CORNERS_OUT, "Plein écran", "Paroles et écran de veille."),
@@ -197,6 +197,7 @@ pub const PAGES: [(SetPage, &str, &str, &str); 8] = [
     (SetPage::Discord, icon::DISCORD_LOGO, "Discord", "Les voix, et ce que tes amis voient."),
     (SetPage::Video, icon::FILM_STRIP, "Vidéos", "Retrouver la musique d'une vidéo."),
     (SetPage::Account, icon::USER_CIRCLE, "Compte", "Ta connexion à Spotify."),
+    (SetPage::Log, icon::CLOCK_COUNTER_CLOCKWISE, "Update log", "Ce qui a changé à chaque version."),
     (SetPage::About, icon::INFO, "Version et aide", "Mises à jour et raccourcis."),
 ];
 
@@ -206,16 +207,18 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
     ui.painter().text(all.left_top(), Align2::LEFT_TOP, "Paramètres", FontId::new(26.0, semi()), th.text.0);
     // Dans une petite fenêtre, la colonne ne garde que les icônes.
     let wide = all.width() > 640.0;
-    let nav = Rect::from_min_size(all.min + vec2(0.0, 48.0), vec2(if wide { 196.0 } else { 44.0 }, PAGES.len() as f32 * 42.0));
+    // Les lignes se serrent un peu si la fenêtre est basse.
+    let step = ((all.height() - 50.0) / PAGES.len() as f32).clamp(30.0, 42.0);
+    let nav = Rect::from_min_size(all.min + vec2(0.0, 48.0), vec2(if wide { 196.0 } else { 44.0 }, PAGES.len() as f32 * step));
     let (left, id) = (ui.ctx().clone(), ui.scope_id().with("colonne"));
     let now = PAGES.iter().position(|p| p.0 == app.set_page).unwrap_or(0);
     // La pastille glisse d'une page à l'autre.
-    let y = fx::glide(&left, id, now as f32 * 42.0, 20.0);
-    let pill = Rect::from_min_size(nav.min + vec2(0.0, y + 2.0), vec2(nav.width(), 38.0));
+    let y = fx::glide(&left, id, now as f32 * step, 20.0);
+    let pill = Rect::from_min_size(nav.min + vec2(0.0, y + 2.0), vec2(nav.width(), step - 4.0));
     ui.painter().rect_filled(pill, th.rad(), th.selected.0);
     ui.painter().rect_filled(Rect::from_center_size(pos2(pill.left() + 3.0, pill.center().y), vec2(3.0, 18.0)), 2, th.primary.0);
     for (i, (page, ic, name, _)) in PAGES.into_iter().enumerate() {
-        let row = Rect::from_min_size(nav.min + vec2(0.0, i as f32 * 42.0 + 2.0), vec2(nav.width(), 38.0));
+        let row = Rect::from_min_size(nav.min + vec2(0.0, i as f32 * step + 2.0), vec2(nav.width(), step - 4.0));
         let r = ui.interact(row, id.with(i), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
         let (h, on) = (hover_t(ui, &r), ui.ctx().animate_bool(r.id.with("ici"), i == now));
         ui.painter().rect_filled(row, th.rad(), th.hover.0.gamma_multiply(h * (1.0 - on) * 0.7));
@@ -259,6 +262,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
             SetPage::Discord => talk(app, ui, &th),
             SetPage::Video => videos(app, ui, &th),
             SetPage::Account => account(app, ui, &th),
+            SetPage::Log => log(app, ui, &th),
             SetPage::About => {
                 version(app, ui, &th);
                 section(ui, "Raccourcis");
@@ -268,6 +272,79 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
         ui.add_space(24.0);
     });
     ui.allocate_rect(all, Sense::hover());
+}
+/// Une case par version : un clic l'ouvre ou la referme.
+fn log(app: &mut App, ui: &mut Ui, th: &Theme) {
+    use crate::changelog::{Kind as K, entries};
+    if let crate::update::State::Ready(t) = &app.update {
+        let text = format!("Waves {} est disponible.", t.trim_start_matches('v'));
+        notice(ui, th, th.info.0, icon::DOWNLOAD_SIMPLE, &text, |ui| {
+            if button(ui, th, "", "Mettre à jour", Kind::Quiet).clicked() {
+                app.acts.push(Action::UpdateGet);
+            }
+        });
+        ui.add_space(8.0);
+    }
+    for (n, e) in entries().iter().enumerate() {
+        let id = ui.scope_id().with(("version", e.version));
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, n == 0);
+        let k = state.openness(ui.ctx());
+        egui::Frame::new().fill(th.card.0).stroke(Stroke::new(1.0, mix(th.line.0, th.primary.0, 0.45 * k))).corner_radius(th.rad()).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let (row, r) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+            ui.painter().rect_filled(row, th.rad(), th.hover.0.gamma_multiply(0.6 * hover_t(ui, &r)));
+            let y = row.center().y;
+            // La flèche tourne avec l'ouverture.
+            let g = ui.painter().layout_no_wrap(icon::CARET_RIGHT.into(), FontId::proportional(15.0), mix(th.text_dim.0, th.primary.0, k));
+            ui.painter().add(egui::epaint::TextShape::new(pos2(row.left() + 20.0, y) - g.size() / 2.0, g, th.text.0).with_angle_and_anchor(k * std::f32::consts::FRAC_PI_2, Align2::CENTER_CENTER));
+            let mut x = ui.painter().text(pos2(row.left() + 38.0, y), Align2::LEFT_CENTER, e.version, FontId::new(16.0, semi()), th.text.0).right() + 10.0;
+            if e.version == crate::install::VERSION {
+                let g = ui.painter().layout_no_wrap("Installée".into(), FontId::new(11.5, semi()), Theme::on(th.primary.0));
+                let b = Rect::from_min_size(pos2(x, y - 10.0), vec2(g.size().x + 16.0, 20.0));
+                ui.painter().rect_filled(b, 10, th.primary.0);
+                ui.painter().galley(b.center() - g.size() / 2.0, g, th.text.0);
+                x = b.right() + 10.0;
+            }
+            let date = ui.painter().text(pos2(row.right() - 14.0, y), Align2::RIGHT_CENTER, e.date, FontId::proportional(12.5), th.text_dim.0).left();
+            line(ui, Rect::from_min_max(pos2(x, row.top()), pos2(date - 12.0, row.bottom())), e.title, FontId::proportional(14.0), th.text_dim.0);
+            focus_ring(ui, &r, row, th.rad(), th);
+            label_for(&r, &format!("Version {}, {}", e.version, e.title));
+            if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                state.toggle(ui);
+            }
+            state.show_body_unindented(ui, |ui| {
+                egui::Frame::new().inner_margin(egui::Margin { left: 38, right: 16, top: 2, bottom: 14 }).show(ui, |ui| {
+                    for (i, (kind, items)) in e.parts.iter().enumerate() {
+                        let (ic, c) = match kind {
+                            K::Added => (icon::PLUS_CIRCLE, th.success.0),
+                            K::Changed => (icon::PENCIL_SIMPLE, th.info.0),
+                            K::Fixed => (icon::WRENCH, th.warning.0),
+                            K::Removed => (icon::MINUS_CIRCLE, th.error.0),
+                        };
+                        ui.add_space(if i == 0 { 2.0 } else { 12.0 });
+                        // Sur un thème clair, une couleur vive se lit mal : elle se rapproche du texte.
+                        let ink = if th.dark { c } else { mix(c, th.text.0, 0.45) };
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            ui.label(egui::RichText::new(ic).size(16.0).color(ink));
+                            ui.label(egui::RichText::new(kind.name()).font(FontId::new(13.5, semi())).color(ink));
+                        });
+                        for t in items {
+                            ui.add_space(5.0);
+                            ui.horizontal_top(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                let (dot, _) = ui.allocate_exact_size(vec2(15.0, 18.0), Sense::hover());
+                                ui.painter().circle_filled(dot.center(), 2.0, th.text_dim.0);
+                                ui.add(egui::Label::new(egui::RichText::new(*t).color(th.text.0)).wrap());
+                            });
+                        }
+                    }
+                });
+            });
+        });
+        ui.add_space(8.0);
+    }
 }
 fn sound(app: &mut App, ui: &mut Ui, th: &Theme) {
     ui.horizontal(|ui| {
@@ -499,14 +576,9 @@ fn version(app: &mut App, ui: &mut Ui, th: &Theme) {
         app.acts.push(Action::SaveConfig);
     }
     dim(ui, th, if settled { "Waves est installé. Pour le retirer : Paramètres de Windows, Applications. Tes réglages resteront." } else { "Cette copie de Waves n'est pas installée." });
-    let key = ui.scope_id().with("nouveautes");
-    let notes: String = ui.data(|d| d.get_temp(key)).unwrap_or_else(|| install::home().filter(|_| settled).and_then(|h| std::fs::read_to_string(h.join(update::NOTES)).ok()).unwrap_or_default().trim().chars().take(1500).collect());
-    if !notes.is_empty() {
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new("Nouveautés").font(FontId::new(14.0, semi())));
-        dim(ui, th, &notes);
+    if button(ui, th, icon::CLOCK_COUNTER_CLOCKWISE, "Voir l'update log", Kind::Quiet).clicked() {
+        app.acts.push(Action::Settings(SetPage::Log));
     }
-    ui.data_mut(|d| d.insert_temp(key, notes));
 }
 
 /// Statut « Écoute Waves » : la première fois, il faut créer l'app chez Discord et copier son numéro.

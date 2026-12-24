@@ -277,6 +277,7 @@ pub enum SetPage {
     Discord,
     Video,
     Account,
+    Log,
     About,
 }
 struct Toast {
@@ -1007,7 +1008,8 @@ impl App {
         if has("--installe") {
             self.toast("Waves est installé. Tu le retrouves sur le bureau et dans le menu Démarrer.", false);
         } else if has("--a-jour") {
-            self.toast(format!("Waves {} est installé. Les nouveautés sont dans Paramètres.", crate::install::VERSION), false);
+            self.set_page = SetPage::Log;
+            self.toast(format!("Waves {} est installé. Tout est dans Paramètres, Update log.", crate::install::VERSION), false);
         }
         if crate::install::settled() {
             if self.cfg.startup.is_none() {

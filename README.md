@@ -29,3 +29,97 @@ Les paroles de LRCLIB sont contraires aux règles de Spotify (Developer Policy, 
 Si Windows signale `LNK1104`, choisis un dossier de sortie au chemin court avec `CARGO_TARGET_DIR`.
 
 Licence : GPL-3.0-or-later (imposée par `songrec-lib`, qui calcule l'empreinte sonore).
+
+## Update log
+
+<!-- journal -->
+
+<details open>
+<summary><b>1.3.0</b> · 24 décembre 2026 · Update log</summary>
+
+### Ajouté
+- Page « Update log » dans Paramètres : une case à ouvrir par version, avec ce qui a été ajouté, modifié, corrigé et retiré
+- Le même journal sur la page GitHub de Waves
+
+### Modifié
+- Après une mise à jour, Paramètres s'ouvre directement sur l'Update log
+
+### Retiré
+- Les « Nouveautés » de la page Version et aide, remplacées par l'Update log
+
+</details>
+
+<details>
+<summary><b>1.2.0</b> · 24 décembre 2026 · Jeux et écran de veille</summary>
+
+### Ajouté
+- Une playlist par jeu : elle se lance quand tu ouvres le jeu
+- Bouton + dans la capsule, pour ranger le titre en cours dans une playlist
+- Écran de veille musical, après un moment sans toucher au PC, sur l'écran de ton choix
+
+### Modifié
+- Les Paramètres sont rangés en pages
+
+</details>
+
+<details>
+<summary><b>1.1.0</b> · 24 décembre 2026 · Discord, reprise et démarrage</summary>
+
+### Ajouté
+- La musique baisse quand quelqu'un parle sur Discord
+- Waves reprend le dernier titre, là où tu t'étais arrêté
+- Démarrage avec Windows, en capsule
+- Pendant un jeu en plein écran, la capsule rentre à moitié dans le bord de l'écran
+
+### Modifié
+- Sans réseau au démarrage, Waves réessaie tout seul
+
+</details>
+
+<details>
+<summary><b>1.0.0</b> · 24 décembre 2026 · Première version installée</summary>
+
+### Ajouté
+- Installation au premier lancement, avec les raccourcis
+- Mises à jour en un clic
+- Mini-lecteur en capsule, qui s'ouvre sous la souris et annonce chaque nouveau titre
+- Paroles en plein écran, à allumer dans Paramètres
+- Statut « Écoute Waves » sur Discord
+- En plein écran, la pochette et le titre glissent du côté où l'on va
+
+### Modifié
+- Réduire Waves le change en capsule ; le fermer arrête la musique et le quitte
+- Le programme s'appelle WavesMusic.exe
+
+### Corrigé
+- L'overlay de NVIDIA ne prend plus Waves pour un jeu
+
+### Retiré
+- L'ancienne petite fenêtre du mini-lecteur
+- La question « Garder la musique ? » à la fermeture
+
+</details>
+
+<details>
+<summary><b>0.9</b> · 23 décembre 2026 · Les débuts</summary>
+
+### Ajouté
+- Connexion à Spotify, playlists, titres likés, recherche, file d'attente
+- Lecture sur ce PC avec Soloist ou l'app Spotify, au choix, avec un assistant d'installation
+- Thèmes modifiables, import depuis Spicetify ou depuis une image
+- Onglet Vidéo : retrouve les musiques d'une vidéo et les range dans une playlist
+- Liste « Pour toi », refaite toutes les heures
+- Glisser un titre dans une playlist, et ranger les playlists à la souris
+- Lecture en plein écran, icône près de l'horloge, animations sur les actions
+
+### Modifié
+- L'app, d'abord nommée Ondine, devient Waves, avec un nouveau logo
+- Barre d'avancement en forme de vague, barre de titre plus sombre avec des ronds de couleur
+
+### Corrigé
+- L'éclair blanc entre la grande fenêtre et le mini-lecteur
+- Le retard et le mélange des pochettes quand on passe vite d'un titre à l'autre
+
+</details>
+
+<!-- fin -->
