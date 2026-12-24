@@ -87,12 +87,13 @@ pub fn show(app: &mut App, ctx: &egui::Context, shot: Option<&TextureHandle>) {
             let _ = std::fs::OpenOptions::new().append(true).open(p).and_then(|mut f| writeln!(f, "image {t} {e:.3}"));
         }
         let th = app.th.clone();
+        let (unit, ground) = (island::unit(app), island::ground(app, ui.ctx()));
         // Les coins et la couleur deviennent peu à peu ceux de l'îlot.
-        let rad = CornerRadius::same(egui::lerp(8.0..=island::radius(small.height()), between(e, 0.3, 1.0)) as u8);
+        let rad = CornerRadius::same(egui::lerp(8.0..=island::radius(small.height() / unit) * unit, between(e, 0.3, 1.0)) as u8);
         let ink = between(e, 0.45, 0.85);
         let p = ui.painter().clone();
         p.add(egui::Shadow { offset: [0, 5], blur: 16, spread: 0, color: Color32::from_black_alpha((110.0 * between(e, 0.0, 0.2)) as u8) }.as_shape(c, rad));
-        p.rect_filled(c, rad, mix(th.card.0, Color32::BLACK, ink));
+        p.rect_filled(c, rad, mix(th.card.0, ground, ink));
         if let Some(t) = shot {
             let a = 1.0 - between(e, 0.5, 0.9);
             p.add(egui::epaint::RectShape::filled(c, rad, Color32::WHITE.gamma_multiply(a)).with_texture(t.id(), crop(c.size(), t.resolution_vec2())));
@@ -107,9 +108,9 @@ pub fn show(app: &mut App, ctx: &egui::Context, shot: Option<&TextureHandle>) {
             let mut u = ui.new_child(egui::UiBuilder::new().id_salt("mini").max_rect(c));
             u.set_clip_rect(c);
             u.set_opacity(a);
-            island::content(app, &mut u, Rect::from_center_size(c.center(), small.size()), false);
+            island::content(app, &mut u, Rect::from_center_size(c.center(), small.size()), unit, false);
         }
-        p.rect_stroke(c, rad, Stroke::new(1.0, mix(th.line.0, island::EDGE, ink)), StrokeKind::Inside);
+        p.rect_stroke(c, rad, Stroke::new(1.0, mix(th.line.0, island::edge(ground), ink)), StrokeKind::Inside);
     });
     if let Some(m) = app.morph.as_mut().filter(|m| m.ready) {
         m.started.get_or_insert_with(Instant::now);

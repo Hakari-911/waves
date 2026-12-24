@@ -16,6 +16,40 @@ pub enum Player {
     App,
 }
 
+/// D'où vient la couleur de la capsule.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum Look {
+    Black,
+    Theme,
+    /// Un ton sombre de la pochette, qui change avec le titre.
+    Cover,
+    Own,
+}
+/// La capsule telle que l'utilisateur la veut.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Capsule {
+    pub look: Look,
+    pub color: crate::theme::Hex,
+    /// En %. Ouverte, elle reste assez pleine pour se lire.
+    pub opacity: u8,
+    pub scale: u8,
+    /// Largeur au repos, avant l'échelle.
+    pub width: u16,
+    pub cover: bool,
+    pub title: bool,
+    pub bars: bool,
+    /// Annonce chaque nouveau titre en s'élargissant.
+    pub news: bool,
+    /// Fait défiler les titres trop longs.
+    pub roll: bool,
+}
+impl Default for Capsule {
+    fn default() -> Self {
+        Self { look: Look::Black, color: crate::theme::Hex(eframe::egui::Color32::from_rgb(0x2a, 0x1f, 0x5c)), opacity: 100, scale: 100, width: 216, cover: true, title: true, bars: true, news: true, roll: true }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Config {
@@ -37,6 +71,7 @@ pub struct Config {
     pub close_hides: bool,
     /// Centre de l'îlot, en pixels réels. `None` : en haut, au milieu.
     pub island_at: Option<[f32; 2]>,
+    pub capsule: Capsule,
     /// Le mini-lecteur s'ouvre seul quand la fenêtre est réduite.
     pub mini_auto: bool,
     /// Baisse la musique quand quelqu'un parle sur Discord, à ce volume en %.
@@ -88,6 +123,7 @@ impl Default for Config {
             playlist_order: vec![],
             close_hides: false,
             island_at: None,
+            capsule: Capsule::default(),
             mini_auto: true,
             duck: true,
             duck_to: 35,

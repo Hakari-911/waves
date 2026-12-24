@@ -42,6 +42,7 @@ pub struct Api {
     wait_until: Mutex<Option<Instant>>,
 }
 
+#[derive(Default)]
 pub struct SearchResult {
     pub tracks: Vec<Track>,
     pub albums: Vec<Album>,

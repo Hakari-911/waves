@@ -2,7 +2,8 @@
 use super::video::notice;
 use super::*;
 use crate::app::{SetPage, App, AppState, Session, SoloState};
-use crate::config::Player;
+use crate::config::{Capsule, Look, Player};
+use crate::theme::Hex;
 use crate::{auth, player_app};
 
 pub fn login(app: &mut App, ui: &mut Ui) {
@@ -189,9 +190,10 @@ pub fn player_notice(ui: &mut Ui, cx: &mut Cx, st: &SoloState, choice: Option<(P
 }
 
 /// Les pages, dans l'ordre de la colonne.
-pub const PAGES: [(SetPage, &str, &str, &str); 9] = [
+pub const PAGES: [(SetPage, &str, &str, &str); 10] = [
     (SetPage::Sound, icon::SPEAKER_HIGH, "Son", "Ce qui joue la musique sur ce PC."),
-    (SetPage::Window, icon::APP_WINDOW, "Fenêtre et capsule", "Démarrer, réduire, fermer, et taille de l'interface."),
+    (SetPage::Window, icon::APP_WINDOW, "Fenêtre", "Démarrer, réduire, fermer, et taille de l'interface."),
+    (SetPage::Capsule, icon::PILL, "Capsule", "Sa couleur, sa taille et ce qu'elle montre."),
     (SetPage::Full, icon::CORNERS_OUT, "Plein écran", "Paroles et écran de veille."),
     (SetPage::Games, icon::GAME_CONTROLLER, "Jeux", "Une playlist par jeu, et la capsule pendant une partie."),
     (SetPage::Discord, icon::DISCORD_LOGO, "Discord", "Les voix, et ce que tes amis voient."),
@@ -257,6 +259,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
         match page {
             SetPage::Sound => sound(app, ui, &th),
             SetPage::Window => window(app, ui, &th),
+            SetPage::Capsule => capsule(app, ui, &th),
             SetPage::Full => full(app, ui, &th),
             SetPage::Games => games(app, ui, &th),
             SetPage::Discord => talk(app, ui, &th),
@@ -386,6 +389,86 @@ fn window(app: &mut App, ui: &mut Ui, th: &Theme) {
         }
     });
     go(ui, app, th, icon::PALETTE, "Changer le thème", View::Themes);
+}
+fn capsule(app: &mut App, ui: &mut Ui, th: &Theme) {
+    let before = app.cfg.capsule.clone();
+    let key = ui.scope_id().with("etat-apercu");
+    let mut state: u8 = ui.data(|d| d.get_temp(key)).unwrap_or(0);
+    // Un fond clair et sombre à la fois : la transparence se voit.
+    let high = 24.0 + 160.0 * (super::island::unit(app)).min((ui.available_width() - 24.0) / 420.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), high.max(120.0)), Sense::hover());
+    let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+    p.rect_filled(r, th.rad(), mix(th.bg.0, th.secondary.0, 0.55));
+    for (i, c) in [th.tertiary.0, th.alternate.0, th.primary.0, th.bg.0].into_iter().enumerate() {
+        let x = r.left() + r.width() * (0.16 + 0.23 * i as f32);
+        p.circle_filled(pos2(x, r.center().y + if i % 2 == 0 { -14.0 } else { 18.0 }), 44.0, c.gamma_multiply(0.75));
+    }
+    super::island::preview(app, ui, r, state);
+    ui.add_space(4.0);
+    segmented(ui, th, &mut state, &[(0, "Au repos"), (1, "Nouveau titre"), (2, "Ouverte")]);
+    ui.data_mut(|d| d.insert_temp(key, state));
+
+    section(ui, "Couleur");
+    let c = &mut app.cfg.capsule;
+    segmented(ui, th, &mut c.look, &[(Look::Black, "Noire"), (Look::Theme, "Thème"), (Look::Cover, "Pochette"), (Look::Own, "À moi")]);
+    if c.look == Look::Own {
+        ui.horizontal_wrapped(|ui| {
+            for h in [0x2a1f5cu32, 0x14213d, 0x0b3d2e, 0x5c1a2e, 0x3b2a1a, 0xf2f4ff, 0xffd9a0, 0xffc2e2] {
+                let [_, r, g, b] = h.to_be_bytes();
+                let own = Color32::from_rgb(r, g, b);
+                let (at, r) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                ui.painter().circle_filled(at.center(), 12.0 + hover_t(ui, &r), own);
+                ui.painter().circle_stroke(at.center(), 14.0, Stroke::new(if c.color.0 == own { 2.0 } else { 0.0 }, th.primary.0));
+                label_for(&r, &Hex(own).text());
+                if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    c.color = Hex(own);
+                }
+            }
+            egui::color_picker::color_edit_button_srgba(ui, &mut c.color.0, egui::color_picker::Alpha::Opaque).on_hover_text("Choisir une autre couleur");
+        });
+    }
+    let slider = |ui: &mut Ui, name: &str, v: &mut f64, range: std::ops::RangeInclusive<f64>, step: f64, unit: &'static str| {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(120.0, 24.0), Sense::hover());
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, name, FontId::proportional(14.0), th.text.0);
+            ui.spacing_mut().slider_width = 220.0;
+            ui.add(egui::Slider::new(v, range).step_by(step).custom_formatter(move |v, _| format!("{v:.0}{unit}")));
+        });
+    };
+    let mut v = f64::from(c.opacity);
+    slider(ui, "Opacité", &mut v, 40.0..=100.0, 5.0, " %");
+    c.opacity = v as u8;
+
+    section(ui, "Taille");
+    let mut v = f64::from(c.scale);
+    slider(ui, "Échelle", &mut v, 70.0..=170.0, 5.0, " %");
+    c.scale = v as u8;
+    if c.title {
+        let mut v = f64::from(c.width);
+        slider(ui, "Largeur au repos", &mut v, 140.0..=360.0, 4.0, "");
+        c.width = v as u16;
+    }
+
+    section(ui, "Au repos, elle montre");
+    toggle(ui, th, &mut c.cover, "La pochette");
+    toggle(ui, th, &mut c.title, "Le titre");
+    toggle(ui, th, &mut c.bars, "Les barres qui bougent");
+    section(ui, "Comportement");
+    toggle(ui, th, &mut c.news, "S'élargir à chaque nouveau titre");
+    toggle(ui, th, &mut c.roll, "Faire défiler les titres trop longs");
+    ui.add_space(6.0);
+    if *c != Capsule::default() && button(ui, th, icon::ARROW_COUNTER_CLOCKWISE, "Remettre comme au départ", Kind::Quiet).clicked() {
+        *c = Capsule::default();
+    }
+    // Enregistré une fois la souris relâchée, pas à chaque pixel d'un curseur.
+    let dirty = ui.scope_id().with("a-enregistrer");
+    if *c != before {
+        ui.data_mut(|d| d.insert_temp(dirty, true));
+    }
+    if !ui.input(|i| i.pointer.any_down()) && ui.data(|d| d.get_temp::<bool>(dirty)).unwrap_or(false) {
+        ui.data_mut(|d| d.insert_temp(dirty, false));
+        app.acts.push(Action::SaveConfig);
+    }
 }
 fn full(app: &mut App, ui: &mut Ui, th: &Theme) {
     section(ui, "Écran de veille");

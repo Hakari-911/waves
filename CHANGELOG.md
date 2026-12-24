@@ -3,6 +3,19 @@
 Ce fichier est aussi celui que Waves affiche dans Paramètres, Update log.
 
 <details open>
+<summary><b>1.4.0</b> · 24 décembre 2026 · Capsule sur mesure</summary>
+
+### Ajouté
+- Page « Capsule » dans Paramètres, avec un aperçu en direct : couleur, opacité, échelle, largeur, et ce qu'elle montre
+- La capsule peut prendre la couleur du thème, de la pochette, ou la tienne
+- Les titres trop longs défilent dans la capsule
+- Un lien Spotify collé dans la recherche, ou avec Ctrl+V n'importe où dans Waves, ouvre le titre, l'album, l'artiste ou la playlist
+
+### Modifié
+- On peut empêcher la capsule de s'élargir à chaque nouveau titre
+
+</details>
+<details>
 <summary><b>1.3.0</b> · 24 décembre 2026 · Update log</summary>
 
 ### Ajouté

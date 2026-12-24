@@ -272,6 +272,7 @@ pub struct ThemeEditor {
 pub enum SetPage {
     Sound,
     Window,
+    Capsule,
     Full,
     Games,
     Discord,
@@ -348,6 +349,8 @@ enum Msg {
     Sortir,
     #[cfg(feature = "capture")]
     EtatApp(AppState),
+    #[cfg(feature = "capture")]
+    Lien(String),
     #[cfg(feature = "capture")]
     Dit(Track),
 }
@@ -687,6 +690,7 @@ impl App {
                     "guide-maj" => mail.send(Msg::Etat(SoloState::Ready, true, 6)),
                     "parametres" => mail.send(Msg::Essai(Action::Go(View::Settings))),
                     "veille" => mail.send(Msg::Essai(Action::Veille)),
+                    w if w.starts_with("lien ") => mail.send(Msg::Lien(w[5..].into())),
                     w if w.starts_with("page ") => mail.send(Msg::Essai(Action::Settings(ui::setup::PAGES[w[5..].parse().unwrap_or(0)].0))),
                     "accueil" => mail.send(Msg::Essai(Action::Go(View::Home))),
                     "discord" => mail.send(Msg::Essai(Action::DiscordPage)),
@@ -2623,6 +2627,11 @@ impl App {
                 self.go(View::Settings);
             }
             #[cfg(feature = "capture")]
+            Msg::Lien(t) => {
+                self.search.text = t;
+                self.search_changed();
+            }
+            #[cfg(feature = "capture")]
             Msg::Dit(t) => self.on_track(t),
             Msg::Toast(t) => self.toast(t, false),
             Msg::Problem(t) => self.toast(t, true),
@@ -2863,8 +2872,41 @@ impl App {
             self.go(View::Search);
         }
     }
+    /// Ouvre un lien Spotify collé. Faux si le texte n'en contient pas.
+    fn open_link(&mut self, text: &str) -> bool {
+        if ["spotify.link/", "spotify.app.link/"].iter().any(|s| text.contains(s)) {
+            self.toast("C'est un lien raccourci : ouvre-le dans ton navigateur, puis colle l'adresse complète.", true);
+            return true;
+        }
+        let Some((kind, id)) = crate::model::link(text) else { return false };
+        let id = id.to_owned();
+        self.search.text.clear();
+        (self.search.sent, self.search.changed) = (String::new(), None);
+        match kind {
+            "album" => self.go(View::Album(id)),
+            "artist" => self.go(View::Artist(id)),
+            "playlist" => self.go(View::Playlist(id)),
+            "track" => {
+                self.go(View::Search);
+                (self.search.result, self.search.error, self.search.loading) = (None, None, true);
+                let one = |t: Track| SearchResult { tracks: vec![t], ..Default::default() };
+                if self.demo {
+                    (self.search.result, self.search.loading) = (Some(one(crate::demo::tracks(3, 1).remove(0))), false);
+                    return true;
+                }
+                self.ask(move |a| a.track(&id), move |r| Msg::Search(String::new(), r.map(one)));
+            }
+            _ => self.toast("Les podcasts ne s'ouvrent pas encore dans Waves.", false),
+        }
+        true
+    }
     pub fn send_search(&mut self) {
         let q = self.search.text.trim().to_owned();
+        if self.open_link(&q) {
+            self.search.text.clear();
+            self.search.changed = None;
+            return;
+        }
         self.search.sent = q.clone();
         self.search.changed = None;
         if q.is_empty() {
@@ -2891,6 +2933,10 @@ impl App {
         let typing = ctx.egui_wants_keyboard_input();
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         let mut acts = vec![];
+        // Ctrl+V n'importe où dans Waves, hors d'un champ, ouvre un lien Spotify.
+        if let (false, Some(t)) = (typing, ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None }))) {
+            self.open_link(&t);
+        }
         if hit(Modifiers::COMMAND, Key::K) || hit(Modifiers::COMMAND, Key::F) {
             self.search.focus = true;
             acts.push(Action::Go(View::Search));

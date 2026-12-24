@@ -135,6 +135,27 @@ pub fn web_url(uri: &str) -> Option<String> {
     ok.then(|| format!("https://open.spotify.com/{kind}/{id}"))
 }
 
+/// Ce que désigne un lien Spotify collé, même au milieu d'un message : (« track », identifiant).
+pub fn link(text: &str) -> Option<(&str, &str)> {
+    text.split_whitespace().find_map(|w| {
+        let w = w.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+        let rest = match w.strip_prefix("spotify:") {
+            Some(r) => r,
+            None => {
+                let (host, path) = w.split_once("://").map_or(w, |x| x.1).split_once('/')?;
+                if host != "open.spotify.com" && host != "play.spotify.com" {
+                    return None;
+                }
+                // « intl-fr/ » dépend de la langue de celui qui partage.
+                path.split_once('/').filter(|(a, _)| a.starts_with("intl-")).map_or(path, |x| x.1)
+            }
+        };
+        let (kind, id) = rest.split_once([':', '/'])?;
+        let id = &id[..id.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(id.len())];
+        (matches!(kind, "track" | "album" | "artist" | "playlist" | "episode" | "show") && id.len() == 22).then_some((kind, id))
+    })
+}
+
 impl Playlist {
     pub fn parse(v: &Value) -> Option<Self> {
         let count = if v["items"].is_object() { &v["items"] } else { &v["tracks"] };
@@ -208,6 +229,17 @@ mod tests {
         assert_eq!(web_url("spotify:album:Ab1").as_deref(), Some("https://open.spotify.com/album/Ab1"));
         assert!(web_url("spotify:local:x").is_none());
         assert!(web_url("spotify:track:../x").is_none());
+    }
+    #[test]
+    fn reconnait_un_lien_colle() {
+        let id = "4cOdK2wGLETKBW3PvgPWqT";
+        for t in [format!("https://open.spotify.com/track/{id}?si=abc"), format!("https://open.spotify.com/intl-fr/track/{id}"), format!("spotify:track:{id}"), format!("écoute ça <https://open.spotify.com/track/{id}> !!"), format!("open.spotify.com/track/{id}")] {
+            assert_eq!(link(&t), Some(("track", id)), "{t}");
+        }
+        assert_eq!(link(&format!("https://open.spotify.com/playlist/{id}")), Some(("playlist", id)));
+        for t in ["marée de minuit", "https://open.spotify.com/", "https://open.spotify.com/track/court", "https://exemple.fr/track/4cOdK2wGLETKBW3PvgPWqT", "spotify:user:quelqun"] {
+            assert_eq!(link(t), None, "{t}");
+        }
         assert_eq!(clock(61_000), "1:01");
         assert_eq!(clock(3_661_000), "1:01:01");
     }

@@ -21,7 +21,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         ui.add_enabled_ui(!app.forward.is_empty(), |ui| if icon_btn(ui, &th, icon::CARET_RIGHT, 32.0, false, "Suivant (Alt+→)").clicked() { app.acts.push(Action::Forward) });
         let w = (ui.available_width() - 330.0).clamp(200.0, 460.0);
         ui.add_space(((ui.available_width() - w - 200.0) / 2.0).max(4.0));
-        let f = field(ui, &th, &mut app.search.text, "Rechercher un titre, un artiste, un album…  (Ctrl+K)", icon::MAGNIFYING_GLASS, w, false);
+        let f = field(ui, &th, &mut app.search.text, "Rechercher, ou coller un lien Spotify…  (Ctrl+K)", icon::MAGNIFYING_GLASS, w, false);
         if std::mem::take(&mut app.search.focus) {
             f.request_focus();
         }
