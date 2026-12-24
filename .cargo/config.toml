@@ -1,3 +1,7 @@
 # Le composant Visual C++ de Microsoft est intégré au programme : rien à installer sur un autre PC.
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# Dépôt privé des mises à jour, lu avec Git.
+[env]
+WAVES_DEPOT = "https://github.com/Hakari-911/waves.git"
