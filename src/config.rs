@@ -95,6 +95,9 @@ pub struct Config {
     pub updates: bool,
     /// Paroles en plein écran, dans la version qui les a.
     pub lyrics: bool,
+    /// Annonce les succès ; compte l'écoute pour les rangs.
+    pub feats: bool,
+    pub feats_listen: bool,
     /// Montre le titre en cours sur Discord.
     pub discord: bool,
     /// Numéro public de l'app créée chez Discord.
@@ -137,6 +140,8 @@ impl Default for Config {
             tuck: true,
             updates: true,
             lyrics: false,
+            feats: true,
+            feats_listen: true,
             discord: false,
             discord_id: String::new(),
             player: None,

@@ -113,6 +113,9 @@ pub enum Action {
     Settings(SetPage),
     /// Choisit un programme à la main, pour lui associer une playlist.
     GamePick,
+    /// Un succès est peut-être gagné.
+    Feat(&'static str),
+    FeatsReset,
     /// Montre l'écran de veille tout de suite.
     Veille,
     Quit,
@@ -278,6 +281,7 @@ pub enum SetPage {
     Discord,
     Video,
     Account,
+    Feats,
     Log,
     About,
 }
@@ -349,6 +353,8 @@ enum Msg {
     Sortir,
     #[cfg(feature = "capture")]
     EtatApp(AppState),
+    #[cfg(feature = "capture")]
+    Rangs,
     #[cfg(feature = "capture")]
     Lien(String),
     #[cfg(feature = "capture")]
@@ -471,6 +477,10 @@ pub struct App {
     pub volume_seen: Option<Instant>,
     pub scene: Scene,
     pub veille: ui::veille::Veille,
+    pub feats: crate::feats::Feats,
+    /// Succès en cours d'annonce.
+    pub fete: Option<(crate::feats::Won, Instant)>,
+    next_feats: Instant,
     pub set_page: SetPage,
     watch: crate::games::Watch,
     next_game: Instant,
@@ -645,6 +655,9 @@ impl App {
             volume_seen: None,
             scene: Scene::new(),
             veille: Default::default(),
+            feats: crate::feats::Feats::load(),
+            fete: None,
+            next_feats: Instant::now() + Duration::from_secs(3),
             set_page: SetPage::Sound,
             watch: Default::default(),
             next_game: Instant::now(),
@@ -690,6 +703,8 @@ impl App {
                     "guide-maj" => mail.send(Msg::Etat(SoloState::Ready, true, 6)),
                     "parametres" => mail.send(Msg::Essai(Action::Go(View::Settings))),
                     "veille" => mail.send(Msg::Essai(Action::Veille)),
+                    w if w.starts_with("gagne ") => mail.send(Msg::Essai(Action::Feat(crate::feats::ALL[w[6..].parse().unwrap_or(0)].id))),
+                    "rangs" => mail.send(Msg::Rangs),
                     w if w.starts_with("lien ") => mail.send(Msg::Lien(w[5..].into())),
                     w if w.starts_with("page ") => mail.send(Msg::Essai(Action::Settings(ui::setup::PAGES[w[5..].parse().unwrap_or(0)].0))),
                     "accueil" => mail.send(Msg::Essai(Action::Go(View::Home))),
@@ -1006,6 +1021,53 @@ impl App {
         self.cfg.client_id = id;
         self.act(Action::Login, ctx);
     }
+    /// Les succès ne se gagnent pas en démo.
+    fn plays_for_real(&self) -> bool {
+        matches!(self.session, Session::In) && (!self.demo || cfg!(feature = "capture") && std::env::var_os("WAVES_SUCCES").is_some())
+    }
+    /// Une annonce peut-elle être vue maintenant ? Ni pendant un jeu, ni sous l'écran de veille.
+    pub fn can_cheer(&self) -> bool {
+        if self.veille.on() || self.morph.is_some() || ui::veille::busy_screen() {
+            return false;
+        }
+        (self.mini && self.mini_ready && !self.island.away()) || (!self.hidden && !self.minimized && self.covered.is_none())
+    }
+    fn feat(&mut self, id: &str) {
+        if self.plays_for_real() {
+            self.feats.win(id);
+        }
+    }
+    /// Compte l'écoute, et reconnaît ce qui se voit dans les réglages.
+    fn mind_feats(&mut self) {
+        if !self.plays_for_real() {
+            return;
+        }
+        let (uri, duration_ms) = self.now.track.as_ref().map_or(("", 0), |t| (t.uri.as_str(), t.duration_ms));
+        let playing = self.now.playing && !self.held;
+        // Trois quarts d'heure sans un geste : il n'y a sans doute plus personne, sauf devant un jeu ou un film.
+        let present = !playing || ui::veille::idle().1 < 45 * 60 || ui::veille::busy_screen();
+        self.feats.tick(&crate::feats::Heard { uri, duration_ms, playing, volume: self.now.volume, present }, self.cfg.feats_listen);
+        if Instant::now() >= self.next_feats {
+            self.next_feats = Instant::now() + Duration::from_secs(2);
+            let theme = self.cfg.theme.clone();
+            self.feats.theme(&theme);
+            for (id, won) in [
+                ("vague", true),
+                ("jour", std::env::args().any(|a| a == "--a-jour")),
+                ("artiste", !theme::is_preset(&theme)),
+                ("mesure", self.cfg.capsule.look != crate::config::Look::Black),
+                ("jeu", self.cfg.games.iter().any(|g| !g.playlist.is_empty())),
+                ("discord", self.discord.as_ref().is_some_and(|d| d.state() == crate::discord::State::Ready)),
+                ("mini", self.mini && self.mini_ready),
+                ("grand", self.scene.open),
+            ] {
+                if won {
+                    self.feats.win(id);
+                }
+            }
+        }
+        ui::feats::advance(self);
+    }
     /// Dit ce que l'installation vient de faire.
     fn greet(&mut self) {
         let has = |x: &str| std::env::args().any(|a| a == x);
@@ -1039,6 +1101,7 @@ impl App {
         }
         let Some(x) = Resume::new(&self.now) else { return };
         self.held = false;
+        self.feat("reprise");
         if !self.demo && self.on_this_pc() && !self.uses_app() && matches!(self.solo_state, SoloState::Starting | SoloState::Pairing) {
             // Le lecteur s'ouvre encore : la musique partira dès qu'il sera prêt.
             self.resume = Some(x);
@@ -1623,6 +1686,12 @@ impl App {
                 self.set_page = p;
                 self.go(View::Settings);
             }
+            Action::Feat(id) => self.feat(id),
+            Action::FeatsReset => {
+                self.feats.reset();
+                self.fete = None;
+                self.toast("Tes succès sont effacés.", false);
+            }
             Action::GamePick => {
                 if let Some(p) = rfd::FileDialog::new().set_title("Choisis le programme du jeu").add_filter("Programme", &["exe"]).pick_file() {
                     let exe = crate::games::file(&p);
@@ -1655,6 +1724,9 @@ impl App {
             }
             Action::Next | Action::Previous => {
                 let next = matches!(a, Action::Next);
+                if next && self.plays_for_real() {
+                    self.feats.skipped();
+                }
                 self.skipped = Some((Instant::now(), !next));
                 let here = self.demo || self.direct().is_some();
                 self.now.skip(next, here);
@@ -1738,6 +1810,7 @@ impl App {
                     self.now.saved = Some(on);
                 }
                 if on {
+                    self.feat("coeur");
                     fx::start(ctx, fx::key("likes"), 1);
                 }
                 self.pages.remove(&View::Liked);
@@ -1749,6 +1822,7 @@ impl App {
             }
             Action::AddTo { playlist, name, uris } => {
                 self.just_added.retain(|_, t| t.elapsed() < Duration::from_secs(30));
+                self.feat("range");
                 self.cfg.recent_lists.retain(|p| *p != playlist);
                 self.cfg.recent_lists.insert(0, playlist.clone());
                 self.cfg.recent_lists.truncate(12);
@@ -1796,6 +1870,7 @@ impl App {
                 }
             }
             Action::MovePlaylist { id, after, before } => {
+                self.feat("ordre");
                 move_list(&mut self.playlists, &id, after.as_deref(), before.as_deref());
                 if !self.demo {
                     self.cfg.playlist_order = self.playlists.iter().map(|p| p.id.clone()).collect();
@@ -2566,6 +2641,7 @@ impl App {
                         self.pages.remove(&View::Playlist(id.clone()));
                         self.toast(match n { 0 => format!("Tout était déjà dans « {name} »."), 1 => format!("1 titre ajouté à « {name} »."), n => format!("{n} titres ajoutés à « {name} ».") }, false);
                         if n > 0 {
+                            self.feat("detective");
                             fx::start(&self.mail.ctx, fx::key(("ajout", &id)), n as u32);
                         }
                         self.video.saved = Some((id, name));
@@ -2576,7 +2652,10 @@ impl App {
             }
             Msg::Added(id, n) => fx::start(&self.mail.ctx, fx::key(("ajout", &id)), n),
             Msg::AddFailed(id) => self.just_added.retain(|(p, _), _| *p != id),
-            Msg::Created(p) => self.playlists.insert(0, p),
+            Msg::Created(p) => {
+                self.playlists.insert(0, p);
+                self.feat("creer");
+            }
             Msg::Changed(id) => {
                 let v = View::Playlist(id);
                 self.pages.remove(&v);
@@ -2626,6 +2705,8 @@ impl App {
                 (self.cfg.player, self.app_state) = (Some(Player::App), x);
                 self.go(View::Settings);
             }
+            #[cfg(feature = "capture")]
+            Msg::Rangs => self.feats.pretend(29.9995, 420),
             #[cfg(feature = "capture")]
             Msg::Lien(t) => {
                 self.search.text = t;
@@ -2799,6 +2880,7 @@ impl App {
         self.mind_voices();
         self.watch_games(ctx);
         ui::veille::watch(self);
+        self.mind_feats();
         if self.kept.elapsed() > Duration::from_secs(if self.now.playing { 15 } else { 60 }) {
             self.keep();
         }
@@ -2880,6 +2962,7 @@ impl App {
         }
         let Some((kind, id)) = crate::model::link(text) else { return false };
         let id = id.to_owned();
+        self.feat("lien");
         self.search.text.clear();
         (self.search.sent, self.search.changed) = (String::new(), None);
         match kind {
@@ -3065,6 +3148,7 @@ impl App {
         if self.guide.is_some() {
             ui::guide::show(self, ctx);
         }
+        ui::feats::banner(self, ctx);
         self.toasts.retain(|t| t.since.elapsed() < Duration::from_millis(if t.bad { 7000 } else { 3200 }));
         let area = ctx.content_rect();
         let mut y = area.bottom() - if self.now.track.is_some() { 118.0 } else { 34.0 };
@@ -3262,6 +3346,7 @@ impl eframe::App for App {
         ui::mini::cloak_titled(ui::island::TITLE);
         // Le volume est rendu avant que le lecteur ne parte.
         self.duck = None;
+        self.feats.save();
         self.keep();
         self.save_theme();
         self.cfg.save();

@@ -166,6 +166,10 @@ impl Island {
     fn shape(&self) -> Rect {
         scaled(vec2(self.w.x, self.h.x.max(20.0)), self.spot.bottom, self.sink.x, self.u)
     }
+    /// Rentré dans le bord pour un jeu, ou ouvert sous la souris : pas le moment d'annoncer.
+    pub fn away(&self) -> bool {
+        self.tucked || self.open
+    }
     /// Place du dessin sur l'écran, en pixels réels.
     pub fn on_screen(&self, ppp: f32) -> Rect {
         (self.shape() * ppp).translate(self.at.to_vec2())
@@ -338,7 +342,7 @@ fn advance(app: &mut App, ctx: &egui::Context) {
     let (ppp, speed) = (ctx.pixels_per_point(), app.th.animation);
     let dt = ctx.input(|i| i.stable_dt).min(0.05);
     let uri = playing(app);
-    let busy = app.problem().is_some() || app.volume_seen.is_some_and(|t| t.elapsed().as_millis() < 900);
+    let busy = app.fete.is_some() || app.problem().is_some() || app.volume_seen.is_some_and(|t| t.elapsed().as_millis() < 900);
     // Un jeu en plein écran ? Le regard ne coûte presque rien, deux fois par seconde.
     let tuck = app.cfg.tuck;
     let (u, rest, tell) = (unit(app), rest(&app.cfg.capsule), app.cfg.capsule.news);
@@ -571,6 +575,15 @@ pub fn content(app: &mut App, ui: &mut Ui, s: Rect, u: f32, live: bool) {
     let art = track.as_ref().map(|t| t.cover.clone()).unwrap_or_default();
     // La petite image suffit au repos ; elle sert aussi en attendant la grande.
     let url = if size * u > 50.0 && art.large.as_deref().is_some_and(|u| app.images.get(u).is_some()) { art.large.as_deref() } else { art.small.as_deref().or(art.large.as_deref()) };
+    // Un succès prend la place du titre, le temps de l'annonce.
+    let won = app.fete.as_ref().filter(|_| live).map(|(w, t)| (super::feats::words(w), t.elapsed().as_secs_f32()));
+    let cheer = if won.is_some() { between(h, REST.y + 6.0, NEWS.y - 4.0) * (1.0 - between(h, NEWS.y + 4.0, NEWS.y + 30.0)) } else { 0.0 };
+    let art_on = art_on * (1.0 - cheer);
+    if let (Some(((_, _, ic, color), t)), true) = (&won, cheer > 0.0) {
+        let mut c = ui.new_child(egui::UiBuilder::new().id_salt("medaille").max_rect(s));
+        c.multiply_opacity(cheer);
+        super::feats::medal(&c, img.center(), size * u * 0.5, *color, ic, if app.th.animation > 0.0 { (t / 0.9).min(1.0) } else { 1.0 });
+    }
     // À moitié rentré, la pochette serait coupée : elle s'efface.
     if sink < 0.6 && art_on > 0.0 {
         let mut c = ui.new_child(egui::UiBuilder::new().id_salt("pochette").max_rect(s));
@@ -625,7 +638,9 @@ pub fn content(app: &mut App, ui: &mut Ui, s: Rect, u: f32, live: bool) {
         let two = between(h, REST.y + 8.0, NEWS.y - 4.0);
         let title_on = if mode.title { 1.0 } else { grown };
         c.set_opacity(opacity * small * k * title_on);
-        let left = egui::lerp(s.left() + 16.0 * u..=img.right() + 10.0 * u, art_on);
+        let left = egui::lerp(s.left() + 16.0 * u..=img.right() + 10.0 * u, art_on.max(cheer));
+        // Le nom du succès, puis à nouveau celui du titre.
+        let (name, sub, sub_color) = match &won { Some(((n, d, _, c), _)) if cheer > 0.5 => (n.as_str(), d.trim_start_matches("Succès · ").to_owned(), visible(*c, bg)), _ => (name, sub.clone(), sub_color) };
         let right = egui::lerp(s.right() - 14.0 * u..=r.left() - 10.0 * u, bars_on);
         let at = |y: f32| Rect::from_min_max(pos2(left, s.center().y + (y - 10.0) * u), pos2(right, s.center().y + (y + 10.0) * u)).translate(shift);
         if title_on > 0.0 {

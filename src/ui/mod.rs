@@ -1,5 +1,6 @@
 //! Petits composants communs à toutes les pages.
 pub mod choice;
+pub mod feats;
 pub mod fx;
 pub mod guide;
 pub mod island;

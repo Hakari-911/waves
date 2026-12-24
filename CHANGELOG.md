@@ -3,6 +3,16 @@
 Ce fichier est aussi celui que Waves affiche dans Paramètres, Update log.
 
 <details open>
+<summary><b>1.5.0</b> · 24 décembre 2026 · Succès et rangs</summary>
+
+### Ajouté
+- 25 succès à débloquer en utilisant Waves, dont 5 secrets
+- Deux rangs qui montent par étapes, de Bronze I à Légende III : temps d'écoute et titres écoutés
+- La capsule, ou la grande fenêtre, annonce chaque succès avec sa médaille, jamais pendant un jeu
+- Page « Succès » dans Paramètres, avec de quoi couper les annonces, couper le comptage ou tout effacer
+
+</details>
+<details>
 <summary><b>1.4.1</b> · 24 décembre 2026 · Veille sur tous les écrans</summary>
 
 ### Modifié

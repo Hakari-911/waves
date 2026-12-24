@@ -566,6 +566,7 @@ fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool
         // La vue se recale tout de suite sur la ligne choisie.
         app.scene.verse.touched = None;
         app.acts.push(Action::Seek(ms));
+        app.acts.push(Action::Feat("karaoke"));
     }
 }
 

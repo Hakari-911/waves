@@ -46,7 +46,7 @@ fn chosen(all: Vec<[i32; 4]>, on: u8) -> Vec<[i32; 4]> {
 
 /// Dernier geste (un repère de Windows) et secondes écoulées depuis.
 #[cfg(windows)]
-fn idle() -> (u32, u32) {
+pub fn idle() -> (u32, u32) {
     #[cfg(feature = "capture")]
     if let Some(p) = std::env::var_os("WAVES_VEILLE") {
         let n = std::fs::read_to_string(p).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0);
@@ -58,7 +58,7 @@ fn idle() -> (u32, u32) {
     unsafe { if GetLastInputInfo(&mut i) == 0 { (0, 0) } else { (i.dwTime, GetTickCount().wrapping_sub(i.dwTime) / 1000) } }
 }
 #[cfg(not(windows))]
-fn idle() -> (u32, u32) {
+pub fn idle() -> (u32, u32) {
     (0, 0)
 }
 /// Écrans, le principal d'abord. En pixels réels.
@@ -133,15 +133,16 @@ pub fn watch(app: &mut App) {
             app.veille.wait = 8;
         } else {
             open(app);
+            app.acts.push(Action::Feat("veille"));
         }
     }
 }
 #[cfg(windows)]
-fn busy_screen() -> bool {
+pub fn busy_screen() -> bool {
     crate::games::fills(crate::games::foreground())
 }
 #[cfg(not(windows))]
-fn busy_screen() -> bool {
+pub fn busy_screen() -> bool {
     false
 }
 

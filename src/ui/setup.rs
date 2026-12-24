@@ -190,7 +190,7 @@ pub fn player_notice(ui: &mut Ui, cx: &mut Cx, st: &SoloState, choice: Option<(P
 }
 
 /// Les pages, dans l'ordre de la colonne.
-pub const PAGES: [(SetPage, &str, &str, &str); 10] = [
+pub const PAGES: [(SetPage, &str, &str, &str); 11] = [
     (SetPage::Sound, icon::SPEAKER_HIGH, "Son", "Ce qui joue la musique sur ce PC."),
     (SetPage::Window, icon::APP_WINDOW, "Fenêtre", "Démarrer, réduire, fermer, et taille de l'interface."),
     (SetPage::Capsule, icon::PILL, "Capsule", "Sa couleur, sa taille et ce qu'elle montre."),
@@ -199,6 +199,7 @@ pub const PAGES: [(SetPage, &str, &str, &str); 10] = [
     (SetPage::Discord, icon::DISCORD_LOGO, "Discord", "Les voix, et ce que tes amis voient."),
     (SetPage::Video, icon::FILM_STRIP, "Vidéos", "Retrouver la musique d'une vidéo."),
     (SetPage::Account, icon::USER_CIRCLE, "Compte", "Ta connexion à Spotify."),
+    (SetPage::Feats, icon::TROPHY, "Succès", "Tes rangs, et ce qu'il reste à découvrir."),
     (SetPage::Log, icon::CLOCK_COUNTER_CLOCKWISE, "Update log", "Ce qui a changé à chaque version."),
     (SetPage::About, icon::INFO, "Version et aide", "Mises à jour et raccourcis."),
 ];
@@ -210,7 +211,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
     // Dans une petite fenêtre, la colonne ne garde que les icônes.
     let wide = all.width() > 640.0;
     // Les lignes se serrent un peu si la fenêtre est basse.
-    let step = ((all.height() - 50.0) / PAGES.len() as f32).clamp(30.0, 42.0);
+    let step = ((all.height() - 50.0) / PAGES.len() as f32).clamp(28.0, 42.0);
     let nav = Rect::from_min_size(all.min + vec2(0.0, 48.0), vec2(if wide { 196.0 } else { 44.0 }, PAGES.len() as f32 * step));
     let (left, id) = (ui.ctx().clone(), ui.scope_id().with("colonne"));
     let now = PAGES.iter().position(|p| p.0 == app.set_page).unwrap_or(0);
@@ -247,6 +248,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
     let (k, down) = fx::progress(ui.ctx(), fx::key("page-reglages"), 0.28).map_or((1.0, 1), |(k, d)| (fx::out(k), d));
     let area = Rect::from_min_max(pos2(nav.right() + if wide { 28.0 } else { 18.0 }, all.top() + if wide { 4.0 } else { 48.0 }), all.max);
     let shift = vec2(0.0, if down == 1 { 14.0 } else { -14.0 } * (1.0 - k));
+    app.feats.page(now, PAGES.len());
     let (_, _, name, about) = PAGES[now];
     let page = app.set_page;
     let mut u = ui.new_child(egui::UiBuilder::new().id_salt(("reglages", now)).max_rect(area.translate(shift)));
@@ -265,6 +267,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
             SetPage::Discord => talk(app, ui, &th),
             SetPage::Video => videos(app, ui, &th),
             SetPage::Account => account(app, ui, &th),
+            SetPage::Feats => super::feats::page(app, ui, &th),
             SetPage::Log => log(app, ui, &th),
             SetPage::About => {
                 version(app, ui, &th);
@@ -278,6 +281,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
 }
 /// Une case par version : un clic l'ouvre ou la referme.
 fn log(app: &mut App, ui: &mut Ui, th: &Theme) {
+    app.feats.win("journal");
     use crate::changelog::{Kind as K, entries};
     if let crate::update::State::Ready(t) = &app.update {
         let text = format!("Waves {} est disponible.", t.trim_start_matches('v'));
