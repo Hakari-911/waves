@@ -1,0 +1,5 @@
+- La musique baisse quand quelqu'un parle sur Discord
+- Waves reprend le titre là où tu t'étais arrêté
+- Démarre avec Windows, en capsule
+- La capsule rentre dans le bord de l'écran pendant un jeu
+Tout se règle dans Paramètres.
