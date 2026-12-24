@@ -1,0 +1,4 @@
+- Installation automatique, avec raccourcis
+- Mises à jour en un clic
+- Paroles en plein écran, à allumer dans Paramètres
+- Statut Discord
