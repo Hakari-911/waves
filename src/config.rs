@@ -84,9 +84,9 @@ pub struct Config {
     pub seen_games: Vec<crate::games::Game>,
     /// Dernières playlists où un titre a été ajouté, la plus récente d'abord.
     pub recent_lists: Vec<String>,
-    /// Écran de veille : minutes sans geste (0 : jamais) et écran, le principal étant le premier.
+    /// Écran de veille : minutes sans geste (0 : jamais) et écrans : 0 pour tous, 1 pour le principal, 2 pour le deuxième.
     pub veille: u8,
-    pub veille_screen: u8,
+    pub veille_on: u8,
     /// Démarre avec Windows, en capsule. `None` : pas encore inscrit.
     pub startup: Option<bool>,
     /// Enfonce la capsule dans le bord quand une app est en plein écran.
@@ -132,7 +132,7 @@ impl Default for Config {
             seen_games: vec![],
             recent_lists: vec![],
             veille: 5,
-            veille_screen: 1,
+            veille_on: 0,
             startup: None,
             tuck: true,
             updates: true,

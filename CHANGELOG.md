@@ -3,6 +3,17 @@
 Ce fichier est aussi celui que Waves affiche dans Paramètres, Update log.
 
 <details open>
+<summary><b>1.4.1</b> · 24 décembre 2026 · Veille sur tous les écrans</summary>
+
+### Modifié
+- L'écran de veille s'ouvre sur tous les écrans à la fois. Paramètres, Plein écran, permet toujours d'en choisir un seul
+
+### Corrigé
+- En veille, une souris immobile n'allume plus la ligne de paroles sous elle
+
+</details>
+
+<details>
 <summary><b>1.4.0</b> · 24 décembre 2026 · Capsule sur mesure</summary>
 
 ### Ajouté

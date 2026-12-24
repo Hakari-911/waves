@@ -1,22 +1,28 @@
 //! Écran de veille musical : après un moment sans toucher au PC, la vue plein écran s'ouvre d'elle-même,
-//! sur l'écran choisi. Le moindre geste la referme, sans rien changer au reste de Waves.
+//! sur un écran ou sur tous. Le moindre geste la referme, sans rien changer au reste de Waves.
 use super::*;
 use crate::app::App;
 use eframe::egui::{ViewportBuilder, ViewportId};
 use std::time::{Duration, Instant};
 
-pub const TITLE: &str = "Waves - veille";
 /// Un essai demandé d'un clic laisse le temps de lâcher la souris.
 const GRACE: Duration = Duration::from_millis(1200);
 
-#[derive(Default)]
-pub struct Veille {
-    /// Écran occupé, en pixels réels. `None` : fermée.
-    at: Option<[i32; 4]>,
-    asked: Option<Instant>,
+/// Une fenêtre par écran, chacune avec sa propre vue : deux écrans n'ont pas forcément la même taille.
+struct Screen {
+    title: String,
+    /// En pixels réels.
+    at: [i32; 4],
+    scene: scene::Scene,
+    frames: u8,
     /// Première image visible.
     shown: Option<Instant>,
-    frames: u8,
+}
+#[derive(Default)]
+pub struct Veille {
+    /// Vide : fermée.
+    screens: Vec<Screen>,
+    asked: Option<Instant>,
     touched: Option<u32>,
     looked: Option<Instant>,
     /// Secondes avant de regarder à nouveau.
@@ -24,10 +30,17 @@ pub struct Veille {
 }
 impl Veille {
     pub fn on(&self) -> bool {
-        self.at.is_some()
+        !self.screens.is_empty()
     }
     pub fn ready(&self) -> bool {
-        self.shown.is_some()
+        self.screens.iter().all(|s| s.shown.is_some())
+    }
+}
+/// Écrans choisis : tous, ou un seul. Un écran débranché laisse sa place au principal.
+fn chosen(all: Vec<[i32; 4]>, on: u8) -> Vec<[i32; 4]> {
+    match on {
+        0 => all,
+        n => all.get(n as usize - 1).or(all.first()).copied().into_iter().collect(),
     }
 }
 
@@ -69,9 +82,9 @@ pub fn screens() -> Vec<[i32; 4]> {
     vec![]
 }
 #[cfg(windows)]
-fn cover_screen([l, t, r, b]: [i32; 4]) {
+fn cover_screen(title: &str, [l, t, r, b]: [i32; 4]) {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    let w = mini::find(TITLE);
+    let w = mini::find(title);
     if w != 0 {
         // Un pixel de plus en bas : voir `mini::overshoot`.
         // SAFETY : appel sans pointeur, sur une fenêtre à nous.
@@ -79,18 +92,21 @@ fn cover_screen([l, t, r, b]: [i32; 4]) {
     }
 }
 #[cfg(not(windows))]
-fn cover_screen(_: [i32; 4]) {}
+fn cover_screen(_: &str, _: [i32; 4]) {}
 
 pub fn open(app: &mut App) {
-    let all = screens();
-    let Some(at) = all.get(app.cfg.veille_screen as usize).or(all.first()) else { return };
-    app.veille = Veille { at: Some(*at), asked: Some(Instant::now()), ..Default::default() };
+    let screens = chosen(screens(), app.cfg.veille_on).into_iter().enumerate();
+    let words = app.scene.words;
+    let new = |(n, at)| {
+        let mut scene = scene::Scene::new();
+        (scene.words, scene.from) = (words, app.scene.from);
+        Screen { title: format!("Waves - veille {}", n + 1), at, scene, frames: 0, shown: None }
+    };
+    app.veille = Veille { screens: screens.map(new).collect(), asked: Some(Instant::now()), ..Default::default() };
 }
 pub fn close(app: &mut App) {
-    if app.veille.on() {
-        mini::cloak_titled(TITLE);
-        app.veille = Veille::default();
-        app.scene.settle(false);
+    for s in std::mem::take(&mut app.veille).screens {
+        mini::cloak_titled(&s.title);
     }
 }
 /// Ouvre ou ferme, selon ce que fait l'utilisateur. À appeler souvent : ne regarde Windows que par moments.
@@ -130,10 +146,19 @@ fn busy_screen() -> bool {
 }
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
-    let Some(at) = app.veille.at else { return };
+    // Sorties de l'app le temps du dessin : chaque écran lui prête sa propre vue.
+    let mut screens = std::mem::take(&mut app.veille.screens);
+    for (n, s) in screens.iter_mut().enumerate() {
+        std::mem::swap(&mut app.scene, &mut s.scene);
+        one(app, ctx, n, &s.title, s.at, &mut s.frames, &mut s.shown);
+        std::mem::swap(&mut app.scene, &mut s.scene);
+    }
+    app.veille.screens = screens;
+}
+fn one(app: &mut App, ctx: &egui::Context, n: usize, title: &str, at: [i32; 4], frames: &mut u8, shown: &mut Option<Instant>) {
     let ppp = ctx.pixels_per_point();
     let window = ViewportBuilder::default()
-        .with_title(TITLE)
+        .with_title(title)
         .with_position(pos2(at[0] as f32, at[1] as f32) / ppp)
         .with_inner_size(vec2((at[2] - at[0]) as f32, (at[3] - at[1] + 1) as f32) / ppp)
         .with_transparent(false)
@@ -143,24 +168,29 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .with_always_on_top()
         .with_taskbar(false)
         .with_active(false)
-        .with_visible(app.veille.frames > 0);
-    ctx.show_viewport_immediate(ViewportId::from_hash_of("veille"), window, |ui, _| {
+        .with_visible(*frames > 0);
+    ctx.show_viewport_immediate(ViewportId::from_hash_of(("veille", n)), window, |ui, _| {
         let ctx = ui.ctx().clone();
-        if app.veille.frames < 2 {
+        if *frames < 2 {
             // Deux écrans peuvent avoir des échelles différentes : la taille exacte se donne en pixels.
-            cover_screen(at);
+            cover_screen(title, at);
         }
-        if mini::reveal(TITLE, false, &mut app.veille.frames) {
-            app.veille.shown.get_or_insert_with(Instant::now);
+        if mini::reveal(title, false, frames) {
+            shown.get_or_insert_with(Instant::now);
         }
         let acts = app.acts.len();
         app.scene.settle(true);
-        scene::show(app, ui);
-        app.scene.settle(false);
+        // Un nom par écran : leurs animations ne se mélangent pas.
+        ui.push_id(("ecran", n), |ui| {
+            // Une souris posée là ne doit rien allumer. Sans pâlir, comme le ferait un élément désactivé.
+            ui.visuals_mut().disabled_alpha = 1.0;
+            ui.disable();
+            scene::show(app, ui);
+        });
         // Un geste ferme la veille : il ne doit rien faire d'autre.
         app.acts.truncate(acts);
         // Elle sort du noir en douceur.
-        let k = app.veille.shown.map_or(0.0, |t| (t.elapsed().as_secs_f32() / 1.4).min(1.0));
+        let k = shown.map_or(0.0, |t| (t.elapsed().as_secs_f32() / 1.4).min(1.0));
         if k < 1.0 {
             ctx.request_repaint();
             ui.painter().rect_filled(ctx.viewport_rect(), 0, Color32::from_black_alpha((255.0 * (1.0 - k * k * (3.0 - 2.0 * k))) as u8));
@@ -178,6 +208,9 @@ mod tests {
         let all = screens();
         assert!(!all.is_empty() && (all[0][0], all[0][1]) == (0, 0));
         assert!(all.iter().all(|r| r[2] > r[0] && r[3] > r[1]));
+        let two = vec![[0, 0, 3440, 1440], [-2560, 0, 0, 1440]];
+        assert_eq!((chosen(two.clone(), 0).len(), chosen(two.clone(), 1), chosen(two.clone(), 2)), (2, vec![two[0]], vec![two[1]]));
+        assert_eq!(chosen(vec![two[0]], 2), [two[0]], "deuxième écran débranché");
         let (_, secs) = idle();
         assert!(secs < 60 * 60 * 24 * 60);
     }

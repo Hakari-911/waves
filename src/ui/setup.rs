@@ -489,8 +489,8 @@ fn full(app: &mut App, ui: &mut Ui, th: &Theme) {
         ui.data_mut(|d| d.insert_temp(key, several));
         if several {
             ui.horizontal(|ui| {
-                ui.label("Sur l'écran");
-                if segmented(ui, th, &mut app.cfg.veille_screen, &[(0, "principal"), (1, "deuxième")]) {
+                ui.label("Sur");
+                if segmented(ui, th, &mut app.cfg.veille_on, &[(0, "tous les écrans"), (1, "le principal"), (2, "le deuxième")]) {
                     app.acts.push(Action::SaveConfig);
                 }
             });
