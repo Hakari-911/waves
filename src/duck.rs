@@ -100,6 +100,55 @@ fn names(essay: &str, real: &[&str]) -> Vec<String> {
     real.iter().map(|s| s.to_string()).collect()
 }
 
+const VOICES: [&str; 3] = ["discord.exe", "discordptb.exe", "discordcanary.exe"];
+const PLAYERS: [&str; 2] = ["soloist.exe", "spotify.exe"];
+
+/// Un autre programme fait-il du son en ce moment ? Ni la musique, ni Discord, ni les sons de Windows.
+#[cfg(windows)]
+pub fn others_play() -> bool {
+    use windows::Win32::Media::Audio::{Endpoints::IAudioMeterInformation, *};
+    use windows::Win32::System::Com::*;
+    use windows::core::Interface;
+    let only = std::env::var("WAVES_AUTRE").ok().filter(|_| cfg!(feature = "capture"));
+    let look = move || -> Option<bool> {
+        // SAFETY : les interfaces de Windows sont créées, utilisées et rendues dans ce seul fil.
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok().ok()?;
+            let found = (|| {
+                let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+                let all = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).ok()?;
+                let mut meters: Vec<IAudioMeterInformation> = vec![];
+                for d in (0..all.GetCount().ok()?).filter_map(|i| all.Item(i).ok()) {
+                    let Ok(list) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).and_then(|m| m.GetSessionEnumerator()) else { continue };
+                    for s in (0..list.GetCount().unwrap_or(0)).filter_map(|i| list.GetSession(i).ok()) {
+                        let pid = s.cast::<IAudioSessionControl2>().and_then(|c| c.GetProcessId()).unwrap_or(0);
+                        let name = crate::player_app::exe_of(pid);
+                        let counts = match &only {
+                            Some(o) => name == *o,
+                            None => pid != 0 && pid != std::process::id() && !name.is_empty() && !VOICES.contains(&name.as_str()) && !PLAYERS.contains(&name.as_str()),
+                        };
+                        if counts {
+                            meters.extend(s.cast().ok());
+                        }
+                    }
+                }
+                // Quelques regards : une voix de film a des silences.
+                Some((0..5).any(|_| {
+                    std::thread::sleep(Duration::from_millis(40));
+                    meters.iter().any(|m| m.GetPeakValue().is_ok_and(|v| v > 0.0005))
+                }))
+            })();
+            CoUninitialize();
+            found
+        }
+    };
+    std::thread::spawn(look).join().ok().flatten().unwrap_or(false)
+}
+#[cfg(not(windows))]
+pub fn others_play() -> bool {
+    false
+}
+
 #[cfg(windows)]
 fn run(active: &AtomicBool, low: &AtomicU8, stop: &AtomicBool) {
     use std::collections::HashMap;
@@ -107,7 +156,7 @@ fn run(active: &AtomicBool, low: &AtomicU8, stop: &AtomicBool) {
     use windows::Win32::Media::Audio::{Endpoints::IAudioMeterInformation, *};
     use windows::Win32::System::Com::*;
     use windows::core::Interface;
-    let (voices, players) = (names("WAVES_VOIX", &["discord.exe", "discordptb.exe", "discordcanary.exe"]), names("WAVES_LECTEUR", &["soloist.exe", "spotify.exe"]));
+    let (voices, players) = (names("WAVES_VOIX", &VOICES), names("WAVES_LECTEUR", &PLAYERS));
     // SAFETY : les interfaces de Windows sont créées, utilisées et rendues dans ce seul fil.
     unsafe {
         if CoInitializeEx(None, COINIT_MULTITHREADED).is_err() {

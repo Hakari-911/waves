@@ -12,6 +12,7 @@ pub mod setup;
 pub mod themes;
 pub mod titlebar;
 pub mod tracks;
+pub mod veille;
 pub mod video;
 
 use crate::app::{Action, Now, View};
@@ -479,8 +480,3 @@ pub fn logo(ui: &Ui, center: egui::Pos2, size: f32) {
     }
 }
 
-pub fn go_btn(ui: &mut Ui, cx: &mut Cx, ic: &str, text: &str, to: View) {
-    if button(ui, cx.th, ic, text, Kind::Quiet).clicked() {
-        cx.act(Action::Go(to));
-    }
-}

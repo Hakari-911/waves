@@ -42,6 +42,16 @@ pub struct Config {
     /// Baisse la musique quand quelqu'un parle sur Discord, à ce volume en %.
     pub duck: bool,
     pub duck_to: u8,
+    /// Lance la playlist d'un jeu quand il s'ouvre.
+    pub play_games: bool,
+    pub games: Vec<crate::games::Game>,
+    /// Derniers programmes vus en plein écran, à proposer.
+    pub seen_games: Vec<crate::games::Game>,
+    /// Dernières playlists où un titre a été ajouté, la plus récente d'abord.
+    pub recent_lists: Vec<String>,
+    /// Écran de veille : minutes sans geste (0 : jamais) et écran, le principal étant le premier.
+    pub veille: u8,
+    pub veille_screen: u8,
     /// Démarre avec Windows, en capsule. `None` : pas encore inscrit.
     pub startup: Option<bool>,
     /// Enfonce la capsule dans le bord quand une app est en plein écran.
@@ -81,6 +91,12 @@ impl Default for Config {
             mini_auto: true,
             duck: true,
             duck_to: 35,
+            play_games: true,
+            games: vec![],
+            seen_games: vec![],
+            recent_lists: vec![],
+            veille: 5,
+            veille_screen: 1,
             startup: None,
             tuck: true,
             updates: true,

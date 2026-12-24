@@ -109,6 +109,12 @@ pub enum Action {
     UpdateGet,
     /// Démarre, ou non, avec Windows.
     Startup(bool),
+    /// Ouvre les Paramètres à cette page.
+    Settings(SetPage),
+    /// Choisit un programme à la main, pour lui associer une playlist.
+    GamePick,
+    /// Montre l'écran de veille tout de suite.
+    Veille,
     Quit,
 }
 #[derive(Default)]
@@ -260,6 +266,18 @@ pub struct ThemeEditor {
     pub tab: usize,
     pub draft: Theme,
     pub unsaved: Option<(Theme, Instant)>,
+}
+/// Pages des Paramètres.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum SetPage {
+    Sound,
+    Window,
+    Full,
+    Games,
+    Discord,
+    Video,
+    Account,
+    About,
 }
 struct Toast {
     text: String,
@@ -448,6 +466,10 @@ pub struct App {
     pub mini_frames: u8,
     pub volume_seen: Option<Instant>,
     pub scene: Scene,
+    pub veille: ui::veille::Veille,
+    pub set_page: SetPage,
+    watch: crate::games::Watch,
+    next_game: Instant,
     /// Créées à la première demande : sans elles, rien n'est envoyé.
     pub lyrics: Option<crate::lyrics::Store>,
     /// Sauts envoyés un par un : en parallèle, Spotify en perd.
@@ -618,6 +640,10 @@ impl App {
             mini_frames: 0,
             volume_seen: None,
             scene: Scene::new(),
+            veille: Default::default(),
+            set_page: SetPage::Sound,
+            watch: Default::default(),
+            next_game: Instant::now(),
             lyrics: None,
             asked_details: HashSet::new(),
             media: None,
@@ -659,6 +685,8 @@ impl App {
                     "rappel" => mail.send(Msg::Etat(SoloState::Ready, false, 5)),
                     "guide-maj" => mail.send(Msg::Etat(SoloState::Ready, true, 6)),
                     "parametres" => mail.send(Msg::Essai(Action::Go(View::Settings))),
+                    "veille" => mail.send(Msg::Essai(Action::Veille)),
+                    w if w.starts_with("page ") => mail.send(Msg::Essai(Action::Settings(ui::setup::PAGES[w[5..].parse().unwrap_or(0)].0))),
                     "accueil" => mail.send(Msg::Essai(Action::Go(View::Home))),
                     "discord" => mail.send(Msg::Essai(Action::DiscordPage)),
                     "chercher" => mail.send(Msg::Essai(Action::UpdateCheck)),
@@ -1022,6 +1050,45 @@ impl App {
         if let Some(t) = Kept::new(&self.now).and_then(|k| serde_json::to_string(&k).ok()) {
             let _ = crate::config::write_atomic(&Kept::path(), &t);
         }
+    }
+    /// Playlists où l'on peut ranger un titre : les dernières utilisées, puis les autres dans l'ordre de la colonne.
+    pub fn own_lists(&self) -> Vec<(String, String, Option<String>)> {
+        let mut l: Vec<&Playlist> = self.playlists.iter().filter(|p| p.owner.id == self.me.id || p.collaborative).collect();
+        l.sort_by_key(|p| self.cfg.recent_lists.iter().position(|r| *r == p.id).unwrap_or(usize::MAX));
+        l.into_iter().map(|p| (p.id.clone(), p.name.clone(), p.cover.small.clone().or(p.cover.large.clone()))).collect()
+    }
+    /// Dernier message sans gravité, pour la capsule.
+    pub fn notice(&self) -> Option<&str> {
+        self.toasts.last().filter(|t| !t.bad && t.since.elapsed() < Duration::from_millis(2600)).map(|t| t.text.as_str())
+    }
+    /// Un jeu s'ouvre : lance sa playlist. Retient aussi les programmes vus en plein écran, pour les proposer.
+    fn watch_games(&mut self, ctx: &egui::Context) {
+        if Instant::now() < self.next_game || !matches!(self.session, Session::In) {
+            return;
+        }
+        self.next_game = Instant::now() + Duration::from_millis(1800);
+        let Some(f) = crate::games::front() else { return };
+        let exe = f.exe();
+        if f.full && !crate::games::is_tool(&exe) && !self.cfg.seen_games.first().is_some_and(|g| g.exe == exe) {
+            let name = crate::games::title(&f.path);
+            self.cfg.seen_games.retain(|g| g.exe != exe);
+            self.cfg.seen_games.insert(0, crate::games::Game { exe, name, ..Default::default() });
+            self.cfg.seen_games.truncate(8);
+            self.cfg.save();
+        }
+        let Some(g) = self.watch.started(&f, &self.cfg.games).filter(|_| self.cfg.play_games).cloned() else { return };
+        let uri = format!("spotify:playlist:{}", g.playlist);
+        if self.now.playing && self.now.context.as_deref() == Some(uri.as_str()) {
+            return;
+        }
+        let list = self.playlists.iter().find(|p| p.id == g.playlist).map_or("sa playlist".to_owned(), |p| format!("« {} »", p.name));
+        #[cfg(feature = "capture")]
+        if let Some(p) = std::env::var_os("WAVES_TRACE") {
+            use std::io::Write;
+            let _ = std::fs::OpenOptions::new().create(true).append(true).open(p).and_then(|mut f| writeln!(f, "jeu {} lance {uri}", g.name));
+        }
+        self.act(Action::PlayContext { uri, start: None }, ctx);
+        self.toast(format!("{} : {list}", g.name), false);
     }
     /// Baisse la musique de ce PC quand quelqu'un parle sur Discord.
     fn mind_voices(&mut self) {
@@ -1546,6 +1613,26 @@ impl App {
             // Rien ne joue : on choisit seulement d'où reprendre.
             Action::Seek(ms) if self.held => self.now.anchor(ms as f64),
             Action::Startup(on) => self.act_startup(on),
+            Action::Settings(p) => {
+                self.set_page = p;
+                self.go(View::Settings);
+            }
+            Action::GamePick => {
+                if let Some(p) = rfd::FileDialog::new().set_title("Choisis le programme du jeu").add_filter("Programme", &["exe"]).pick_file() {
+                    let exe = crate::games::file(&p);
+                    if self.cfg.games.iter().any(|g| g.exe == exe) {
+                        return self.toast("Ce jeu est déjà dans la liste.", false);
+                    }
+                    self.cfg.games.push(crate::games::Game { exe, name: crate::games::title(&p), ..Default::default() });
+                    self.cfg.save();
+                }
+            }
+            Action::Veille => {
+                if self.now.track.is_none() || !self.now.playing {
+                    return self.toast("Lance d'abord un titre.", false);
+                }
+                ui::veille::open(self);
+            }
             Action::Toggle => {
                 if self.now.track.is_none() {
                     return self.toast("Choisis d'abord un titre.", false);
@@ -1656,6 +1743,9 @@ impl App {
             }
             Action::AddTo { playlist, name, uris } => {
                 self.just_added.retain(|_, t| t.elapsed() < Duration::from_secs(30));
+                self.cfg.recent_lists.retain(|p| *p != playlist);
+                self.cfg.recent_lists.insert(0, playlist.clone());
+                self.cfg.recent_lists.truncate(12);
                 if let [uri] = &uris[..] {
                     if self.already_in(&playlist, uri) {
                         return self.toast(format!("Ce titre est déjà dans « {name} »."), false);
@@ -1979,6 +2069,7 @@ impl App {
             let shot = self.shot.as_ref().filter(|(_, t)| !shrink || t.elapsed() < Duration::from_secs(20)).map(|s| s.0.clone());
             ui::passage::show(self, ctx, shot.as_ref());
         }
+        ui::veille::show(self, ctx);
         if self.morph.as_ref().is_some_and(|m| m.started.is_none()) || (show_mini && !self.mini_ready) {
             // La petite fenêtre se prépare cachée : sans cette demande, plus rien ne dessinerait la suite.
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaintWhileHidden);
@@ -2069,7 +2160,7 @@ impl App {
                 self.act(Action::MiniClose, ctx);
             }
         }
-        if self.mini && !self.mini_opened {
+        if self.mini && !self.mini_opened || self.veille.on() && !self.veille.ready() {
             // Fenêtre cachée ou réduite : sans cette demande, `ui` ne tournerait pas et rien ne s'ouvrirait.
             ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::RequestPaintWhileHidden);
             ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -2695,6 +2786,8 @@ impl App {
         }
         self.tell_discord();
         self.mind_voices();
+        self.watch_games(ctx);
+        ui::veille::watch(self);
         if self.kept.elapsed() > Duration::from_secs(if self.now.playing { 15 } else { 60 }) {
             self.keep();
         }

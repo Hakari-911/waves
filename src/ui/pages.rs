@@ -38,7 +38,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             egui::Popup::menu(&r).show(|ui| {
                 ui.set_min_width(200.0);
                 if ui.button(format!("{}  Paramètres", icon::GEAR_SIX)).clicked() {
-                    app.acts.push(Action::Go(View::Settings));
+                    app.acts.push(Action::Settings(crate::app::SetPage::Account));
                 }
                 if !app.demo && ui.button(format!("{}  Ouvrir Spotify", icon::ARROW_SQUARE_OUT)).clicked() {
                     app.acts.push(Action::Open("https://open.spotify.com".into()));

@@ -125,13 +125,15 @@ pub struct Island {
     /// Coin de la fenêtre, en pixels réels ; il glisse vers `spot`.
     at: Pos2,
     sent: Option<(Pos2, u32)>,
+    /// Choix d'une playlist pour le titre en cours : défilement de la liste.
+    picking: Option<f32>,
     grab: Option<Vec2>,
     region: Option<(u8, bool, u32)>,
 }
 impl Default for Island {
     fn default() -> Self {
         let s = |x| Spring { x, v: 0.0 };
-        Self { w: s(REST.x), h: s(REST.y), sink: s(0.0), tucked: false, game: 0, looked: None, open: false, asked: None, seen: None, news: None, spot: Spot::default(), at: Pos2::ZERO, sent: None, grab: None, region: None }
+        Self { w: s(REST.x), h: s(REST.y), sink: s(0.0), tucked: false, game: 0, looked: None, open: false, asked: None, seen: None, news: None, spot: Spot::default(), at: Pos2::ZERO, sent: None, picking: None, grab: None, region: None }
     }
 }
 impl Island {
@@ -221,31 +223,12 @@ fn cursor() -> Option<Pos2> {
 /// compte encore quand l'utilisateur va sur un autre écran.
 #[cfg(windows)]
 fn game(at: Pos2, before: isize) -> isize {
-    use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, System::Threading::GetCurrentProcessId, UI::WindowsAndMessaging::*};
-    // SAFETY : chaque structure est à nous et sa taille est donnée ; une fenêtre disparue fait échouer l'appel.
+    use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*};
+    // SAFETY : une fenêtre disparue rend un écran vide, jamais une erreur.
     unsafe {
         let here = MonitorFromPoint(POINT { x: at.x as i32, y: at.y as i32 }, MONITOR_DEFAULTTONEAREST);
-        let mut m: MONITORINFO = std::mem::zeroed();
-        m.cbSize = size_of::<MONITORINFO>() as u32;
-        if GetMonitorInfoW(here, &mut m) == 0 {
-            return 0;
-        }
-        let covers = |w: HWND| {
-            let (mut r, mut pid, mut name) = (RECT { left: 0, top: 0, right: 0, bottom: 0 }, 0, [0u16; 64]);
-            if w.is_null() || IsWindowVisible(w) == 0 || IsIconic(w) != 0 || GetWindowRect(w, &mut r) == 0 {
-                return false;
-            }
-            GetWindowThreadProcessId(w, &mut pid);
-            let n = GetClassNameW(w, name.as_mut_ptr(), 64).max(0) as usize;
-            // Le bureau couvre l'écran lui aussi, et une fenêtre agrandie quand la barre des tâches se cache.
-            let desk = ["Progman", "WorkerW", "Shell_TrayWnd", "XamlExplorerHostIslandWindow"].contains(&String::from_utf16_lossy(&name[..n]).as_str());
-            let framed = IsZoomed(w) != 0 && GetWindowLongW(w, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION;
-            let s = m.rcMonitor;
-            pid != GetCurrentProcessId() && !desk && !framed && r.left <= s.left && r.top <= s.top && r.right >= s.right && r.bottom >= s.bottom
-        };
-        let front = GetForegroundWindow();
-        #[cfg(feature = "capture")]
-        let front = std::env::var_os("WAVES_JEU").map_or(front, |p| std::fs::read_to_string(p).ok().and_then(|t| t.trim().parse::<isize>().ok()).unwrap_or(0) as _);
+        let covers = |w: HWND| crate::games::fills(w as isize) && MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST) == here;
+        let front = crate::games::foreground() as HWND;
         if covers(front) {
             front as isize
         } else if !front.is_null() && MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST) != here && covers(before as _) {
@@ -358,6 +341,9 @@ fn advance(app: &mut App, ctx: &egui::Context) {
         ctx.request_repaint_after_secs(0.25);
     }
     // En jeu, pas d'annonce : la languette reste discrète.
+    if !i.open {
+        i.picking = None;
+    }
     let to = if i.open { OPEN } else if i.tucked { TUCK } else if news > 0.0 || busy { NEWS } else { REST };
     let down = f32::from(i.tucked && !i.open);
     i.w.step(to.x, dt, speed);
@@ -448,7 +434,11 @@ fn draw(app: &mut App, ui: &mut Ui) {
     if back.double_clicked() {
         app.acts.push(Action::ShowWindow);
     }
-    player::wheel(app, ui);
+    match &mut app.island.picking {
+        // Le choix d'une playlist défile à la molette ; sinon, elle règle le volume.
+        Some(y) => *y -= ui.input(|i| i.smooth_scroll_delta().y),
+        None => player::wheel(app, ui),
+    }
     ui.set_clip_rect(ui.max_rect());
     content(app, ui, s, true);
 }
@@ -522,9 +512,12 @@ pub fn content(app: &mut App, ui: &mut Ui, s: Rect, live: bool) {
     let name = track.as_ref().map_or("Rien en lecture", |t| t.name.as_str());
     // La deuxième ligne sert aussi aux messages, invisibles quand la grande fenêtre est cachée.
     let volume = app.volume_seen.filter(|t| t.elapsed().as_millis() < 900).map(|_| format!("Volume {} %", app.now.volume));
-    let (sub, sub_color) = match (app.problem(), volume) {
-        (Some(p), _) => (p.to_owned(), th.error.0),
-        (_, Some(v)) => (v, th.primary.0),
+    let picking = live && app.island.picking.is_some();
+    let (sub, sub_color) = match (app.problem(), volume, app.notice()) {
+        (Some(p), ..) => (p.to_owned(), th.error.0),
+        _ if picking => ("Ajouter à…".to_owned(), th.text_dim.0),
+        (_, Some(v), _) => (v, th.primary.0),
+        (_, _, Some(n)) if live && app.island.open => (n.to_owned(), th.primary.0),
         _ => (track.as_ref().map(Track::artist_line).unwrap_or_default(), th.text_dim.0),
     };
     // Un nouveau titre entre par le côté où l'on va.
@@ -580,14 +573,30 @@ pub fn content(app: &mut App, ui: &mut Ui, s: Rect, live: bool) {
         f(app, &mut c);
     };
     put(&mut u, "fermer", pos2(x1 - 9.0, row(29.0)), 26.0, &mut |app, ui| {
-        if icon_btn(ui, &th, icon::X, 26.0, false, "Fermer le mini-lecteur, la musique continue").clicked() {
+        if picking {
+            if icon_btn(ui, &th, icon::ARROW_LEFT, 26.0, false, "Retour").clicked() {
+                app.island.picking = None;
+            }
+        } else if icon_btn(ui, &th, icon::X, 26.0, false, "Fermer le mini-lecteur, la musique continue").clicked() {
             app.acts.push(Action::MiniClose);
         }
     });
+    if picking {
+        lists(app, &mut u, &th, Rect::from_min_max(pos2(x0 - 8.0, row(62.0)), pos2(x1 + 8.0, s.bottom() - 10.0)));
+        if large < 0.6 {
+            app.acts.truncate(asked);
+        }
+        return;
+    }
     put(&mut u, "temps", pos2(mid, row(80.0)), x1 - x0, &mut |app, ui| player::timeline(app, ui, &th, pos2(mid, row(80.0)), x1 - x0 - 84.0, 11.5, th.text_dim.0, true));
     let y = row(121.0);
     if let Some(t) = track.clone() {
-        put(&mut u, "aimer", pos2(x0 + 13.0, y), 32.0, &mut |app, ui| player::heart(app, ui, &th, 32.0, t.clone()));
+        put(&mut u, "aimer", pos2(x0 + 10.0, y), 28.0, &mut |app, ui| player::heart(app, ui, &th, 28.0, t.clone()));
+        put(&mut u, "ajouter", pos2(x0 + 39.0, y), 28.0, &mut |app, ui| {
+            if icon_btn(ui, &th, icon::PLUS, 28.0, false, "Ajouter à une playlist").clicked() {
+                app.island.picking = Some(0.0);
+            }
+        });
     }
     put(&mut u, "commandes", pos2(mid, y), 130.0, &mut |app, ui| {
         if icon_btn(ui, &th, icon::SKIP_BACK, 36.0, false, "Titre précédent").clicked() {
@@ -608,6 +617,50 @@ pub fn content(app: &mut App, ui: &mut Ui, s: Rect, live: bool) {
     // Pendant l'ouverture, un bouton à peine visible ne doit pas répondre.
     if !live || large < 0.6 {
         app.acts.truncate(asked);
+    }
+}
+/// Les playlists où ranger le titre en cours, les dernières utilisées d'abord.
+fn lists(app: &mut App, ui: &mut Ui, th: &Theme, r: Rect) {
+    const ROW: f32 = 28.0;
+    let all = app.own_lists();
+    // « Retour » vient peut-être de fermer la liste.
+    let (Some(track), Some(_)) = (app.now.track.clone(), app.island.picking) else { return };
+    let mut u = ui.new_child(egui::UiBuilder::new().id_salt("listes").max_rect(r));
+    u.set_clip_rect(r.intersect(ui.clip_rect()));
+    if all.is_empty() {
+        return text(&u, Rect::from_min_size(r.min + vec2(8.0, 4.0), vec2(r.width(), 24.0)), "Aucune playlist à toi pour l'instant.", FontId::proportional(13.0), th.text_dim.0);
+    }
+    let end = (all.len() as f32 * ROW - r.height()).max(0.0);
+    let to = app.island.picking.map_or(0.0, |y| y.clamp(0.0, end));
+    app.island.picking = Some(to);
+    let y = fx::glide(u.ctx(), egui::Id::unique("listes-ilot"), to, 18.0);
+    for (i, (id, name, art)) in all.into_iter().enumerate() {
+        let row = Rect::from_min_size(pos2(r.left(), r.top() + i as f32 * ROW - y), vec2(r.width(), ROW));
+        if !row.intersects(r) {
+            continue;
+        }
+        let hit = u.interact(row.intersect(r), u.scope_id().with(("liste", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+        u.painter().rect_filled(row.shrink2(vec2(0.0, 1.0)), 7, th.hover.0.gamma_multiply(hover_t(&u, &hit)));
+        cover(&u, &mut app.images, th, art.as_deref(), Rect::from_center_size(pos2(row.left() + 19.0, row.center().y), Vec2::splat(20.0)), false, icon::PLAYLIST);
+        text(&u, Rect::from_min_max(pos2(row.left() + 38.0, row.top()), pos2(row.right() - 8.0, row.bottom())), &name, FontId::new(13.0, semi()), th.text.0);
+        label_for(&hit, &name);
+        if hit.clicked() {
+            app.acts.push(Action::AddTo { playlist: id, name, uris: vec![track.uri.clone()] });
+            app.island.picking = None;
+        }
+    }
+    // Les lignes s'effacent au bord quand il en reste.
+    for (more, a, b) in [(y > 1.0, r.top(), r.top() + 12.0), (y < end - 1.0, r.bottom(), r.bottom() - 16.0)] {
+        if more {
+            let mut m = egui::Mesh::default();
+            for (y, c) in [(a, Color32::BLACK), (b, Color32::TRANSPARENT)] {
+                m.colored_vertex(pos2(r.left(), y), c);
+                m.colored_vertex(pos2(r.right(), y), c);
+            }
+            m.add_triangle(0, 1, 2);
+            m.add_triangle(1, 2, 3);
+            u.painter().add(m);
+        }
     }
 }
 /// Comme `line`, sans bulle d'aide : elle gênerait le déplacement et cacherait l'îlot.

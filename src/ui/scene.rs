@@ -26,6 +26,8 @@ pub struct Scene {
     asked: Instant,
     moved: Instant,
     phase: f32,
+    /// Écran de veille : il reste ouvert longtemps, les vagues se contentent de moins d'images.
+    quiet: bool,
     strip: Strip,
     /// Paroles montrées ; le bouton les cache sans changer le réglage.
     pub words: bool,
@@ -37,7 +39,7 @@ pub struct Scene {
 }
 impl Scene {
     pub fn new() -> Self {
-        Self { open: false, window: false, k: 0.0, was_big: false, normal: None, stretched: false, asked: Instant::now(), moved: Instant::now(), phase: 0.0, strip: Strip::default(), words: true, q: 0.0, verse: Verse::default(), from: Rect::from_min_size(pos2(20.0, 700.0), Vec2::splat(56.0)) }
+        Self { open: false, window: false, k: 0.0, was_big: false, normal: None, stretched: false, asked: Instant::now(), moved: Instant::now(), phase: 0.0, quiet: false, strip: Strip::default(), words: true, q: 0.0, verse: Verse::default(), from: Rect::from_min_size(pos2(20.0, 700.0), Vec2::splat(56.0)) }
     }
     pub fn enter(&mut self) {
         (self.open, self.asked, self.moved) = (true, Instant::now(), Instant::now());
@@ -48,6 +50,14 @@ impl Scene {
     }
     pub fn shown(&self) -> f32 {
         self.k
+    }
+    /// Pour l'écran de veille : la vue entière tout de suite, sans commandes, dans une autre fenêtre.
+    pub fn settle(&mut self, on: bool) {
+        self.k = f32::from(on);
+        self.quiet = on;
+        if on {
+            self.moved = Instant::now().checked_sub(std::time::Duration::from_secs(60)).unwrap_or(self.moved);
+        }
     }
     /// Avance d'une image. Rend l'ordre à donner à la fenêtre, s'il y en a un.
     fn step(&mut self, dt: f32, speed: f32, full: bool, waited: f32) -> Option<bool> {
@@ -278,7 +288,7 @@ pub fn show(app: &mut App, root: &mut Ui) {
     });
     if calm > 0.0 && th.animation > 0.0 {
         app.scene.phase += ctx.input(|i| i.stable_dt).min(0.05) * calm;
-        ctx.request_repaint_after_secs(1.0 / 60.0);
+        ctx.request_repaint_after_secs(if app.scene.quiet { 1.0 / 30.0 } else { 1.0 / 60.0 });
     }
 
     // Les titres glissent ensemble, pochette et noms, du côté où l'on va.

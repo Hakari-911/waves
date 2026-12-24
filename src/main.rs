@@ -8,6 +8,7 @@ mod config;
 mod demo;
 mod discord;
 mod duck;
+mod games;
 mod images;
 mod install;
 mod lyrics;

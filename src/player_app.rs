@@ -113,22 +113,29 @@ fn processes(name: &str) -> Vec<u32> {
     out
 }
 /// Nom du programme d'un processus, en minuscules ; vide s'il ne se laisse pas lire.
-#[cfg(windows)]
 pub fn exe_of(pid: u32) -> String {
+    crate::games::file(&path_of(pid))
+}
+#[cfg(not(windows))]
+pub fn path_of(_: u32) -> PathBuf {
+    PathBuf::new()
+}
+#[cfg(windows)]
+pub fn path_of(pid: u32) -> PathBuf {
     use windows_sys::Win32::{Foundation::*, System::Threading::*};
     let (mut buf, mut n) = ([0u16; 1024], 1024);
     // SAFETY : la taille donnée est celle du tampon, et la poignée est rendue.
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
-            return String::new();
+            return PathBuf::new();
         }
         if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut n) == 0 {
             n = 0;
         }
         CloseHandle(h);
     }
-    String::from_utf16_lossy(&buf[..n as usize]).rsplit('\\').next().unwrap_or_default().to_lowercase()
+    String::from_utf16_lossy(&buf[..n as usize]).into()
 }
 /// Mémoire propre au programme (Mo) et temps de processeur (s). `None` : il ne tourne pas.
 #[cfg(windows)]
