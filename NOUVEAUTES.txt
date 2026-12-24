@@ -1,0 +1,4 @@
+- Une playlist par jeu : elle se lance quand tu l'ouvres
+- Bouton + dans la capsule, pour ranger le titre en cours
+- Écran de veille musical, sur l'écran de ton choix
+- Paramètres rangés en pages
