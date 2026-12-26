@@ -35,6 +35,16 @@ Licence : GPL-3.0-or-later (imposée par `songrec-lib`, qui calcule l'empreinte 
 <!-- journal -->
 
 <details open>
+<summary><b>1.5.1</b> · 26 décembre 2026 · Lecture plus sûre au démarrage</summary>
+
+### Corrigé
+- « Spotify ne trouve pas ce contenu » pouvait s'afficher au lancement d'un titre, alors que c'était le lecteur qui n'était pas encore prêt. Waves le réveille et réessaie tout seul
+- Après une longue pause, lecture, suivant et précédent relancent la musique au lieu d'afficher une erreur
+- Si une playlist refuse de démarrer, ses titres déjà connus sont joués directement
+- Si rien ne marche, Waves garde ta place dans le titre : il suffit d'appuyer de nouveau sur lecture
+
+</details>
+<details>
 <summary><b>1.5.0</b> · 24 décembre 2026 · Succès et rangs</summary>
 
 ### Ajouté

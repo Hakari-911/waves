@@ -19,7 +19,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -321,6 +321,10 @@ enum Msg {
     Queue(Option<String>, Vec<Track>),
     /// Un saut a été transmis à Spotify.
     Skipped,
+    /// Commande restée sans effet : plus aucun appareil n'est actif.
+    NoPlace(&'static str),
+    /// La lecture n'a pas pu partir ; où elle devait commencer.
+    Unplayed(ApiError, u64),
     /// L'app Spotify est prête (son identifiant), ou pourquoi elle ne l'est pas.
     App(Result<String, String>),
     Usage(player_app::Report),
@@ -424,6 +428,8 @@ pub struct App {
     pub guide: Option<Guide>,
     /// Musique à reprendre quand Soloist aura été remplacé.
     resume: Option<Resume>,
+    /// Numéro du dernier départ demandé : les essais d'un départ plus ancien s'arrêtent.
+    launches: Arc<AtomicU64>,
     /// Le titre affiché vient de la dernière fois : rien ne joue encore, « lecture » le reprendra.
     held: bool,
     /// Dessins après lesquels cacher la fenêtre, au démarrage en capsule.
@@ -543,6 +549,42 @@ macro_rules! cx {
     };
 }
 
+/// Fait jouer Soloist. Spotify met parfois un instant à connaître un lecteur qui vient de s'ouvrir, ou qui dormait :
+/// on le réveille et on réessaie. `list` : les titres, si la playlist est refusée. `first` : le titre, en dernier recours.
+fn launch(a: &Api, solo: &dyn Fn(&str, Value), mut body: Value, list: Vec<String>, first: Option<String>, pause: Duration, wanted: &dyn Fn() -> bool) -> Res<()> {
+    let ms = body["position_ms"].as_u64().unwrap_or(0);
+    let mut refused = 0;
+    for attempt in 0..6 {
+        if !wanted() {
+            return Ok(());
+        }
+        if let Some(d) = a.devices()?.iter().find(|d| d.name == soloist::DEVICE_NAME) {
+            match a.play(&d.id, Some(body.clone())) {
+                Err(ApiError::NoDevice | ApiError::Other(502, _)) => refused += 1,
+                r => return r,
+            }
+            if refused == 4 && !body["context_uri"].is_null() && !list.is_empty() {
+                body = json!({"uris": list, "position_ms": ms});
+            }
+        }
+        if attempt % 2 == 0 {
+            solo("activate", Value::Null);
+        }
+        std::thread::sleep(pause);
+    }
+    if !wanted() {
+        return Ok(());
+    }
+    solo("play", json!({"uri": first.ok_or(ApiError::NoDevice)?}));
+    if ms > 3000 {
+        std::thread::sleep(pause * 2);
+        if wanted() {
+            solo("seek", json!({"position_ms": ms}));
+        }
+    }
+    Ok(())
+}
+
 impl App {
     pub fn new(cc: &eframe::CreationContext, demo: bool) -> Self {
         let ctx = &cc.egui_ctx;
@@ -561,6 +603,7 @@ impl App {
             let query: Vec<_> = device.iter().map(|d| ("device_id", d.as_str())).collect();
             match a.player(Method::POST, command, &query) {
                 Ok(()) => m.send(Msg::Skipped),
+                Err(ApiError::NoDevice) if device.is_none() => m.send(Msg::NoPlace(command)),
                 Err(e) => m.fail(e),
             }
         });
@@ -579,6 +622,7 @@ impl App {
             guide: None,
             reminded: None,
             resume: None,
+            launches: Default::default(),
             held: false,
             hide_first: 0,
             kept: Instant::now(),
@@ -873,7 +917,7 @@ impl App {
                 match a.player(Method::PUT, "play", &[]) {
                     Ok(()) => return,
                     // Aucun appareil actif : ce sera donc ce PC.
-                    Err(ApiError::NoDevice | ApiError::Other(404, _)) => {}
+                    Err(ApiError::NoDevice) => {}
                     Err(e) => return m.fail(e),
                 }
             }
@@ -883,7 +927,7 @@ impl App {
                 Want::Resume => a.play(id, None),
                 Want::Transfer(play) => a.transfer(id, *play),
             };
-            let absent = |e: &ApiError| matches!(e, ApiError::NoDevice | ApiError::Other(404 | 502, _));
+            let absent = |e: &ApiError| matches!(e, ApiError::NoDevice | ApiError::Other(502, _));
             if let Some(id) = known.filter(|_| !matches!(want, Want::Nothing)) {
                 match act(&id) {
                     Ok(()) => return m.send(Msg::App(Ok(id))),
@@ -1100,8 +1144,9 @@ impl App {
             self.now.anchor(0.0);
         }
         let Some(x) = Resume::new(&self.now) else { return };
-        self.held = false;
-        self.feat("reprise");
+        if std::mem::take(&mut self.held) {
+            self.feat("reprise");
+        }
         if !self.demo && self.on_this_pc() && !self.uses_app() && matches!(self.solo_state, SoloState::Starting | SoloState::Pairing) {
             // Le lecteur s'ouvre encore : la musique partira dès qu'il sera prêt.
             self.resume = Some(x);
@@ -1109,6 +1154,13 @@ impl App {
         }
         self.start_playback(x.body, Some(x.uri), None);
         self.now.anchor(x.ms as f64);
+    }
+    /// Plus rien ne joue nulle part : « lecture » reprendra d'ici.
+    fn rest(&mut self, ms: u64) {
+        self.now.playing = false;
+        self.now.anchor(ms as f64);
+        self.held = self.now.track.is_some();
+        self.hold = Instant::now();
     }
     /// Garde de quoi reprendre à la prochaine ouverture.
     fn keep(&mut self) {
@@ -1372,6 +1424,12 @@ impl App {
 
     fn start_playback(&mut self, body: Value, fallback: Option<String>, first: Option<Track>) {
         self.held = false;
+        let launch_no = self.launches.fetch_add(1, Ordering::Relaxed) + 1;
+        // Une reprise connaît la suite : elle sert si la playlist elle-même est refusée.
+        let mut list: Vec<String> = fallback.iter().filter(|u| u.starts_with("spotify:track:")).cloned().collect();
+        if first.is_none() && !list.is_empty() {
+            list.extend(self.now.queue.iter().map(|t| t.uri.clone()));
+        }
         if let Some(t) = first {
             self.now.chosen(t.clone());
             self.track_changed(&t);
@@ -1403,26 +1461,20 @@ impl App {
             self.toast(text, true);
             return;
         }
-        // Spotify met parfois un instant à lister l'appareil : on le réveille et on réessaie.
-        let solo = self.solo.clone();
+        let Some(solo) = self.solo.clone() else { return };
+        if !self.solo_active {
+            // Le lecteur peut mettre quelques secondes à se réveiller : l'affichage attend avec lui.
+            self.hold = Instant::now() + Duration::from_secs(7);
+            self.next_poll = self.hold;
+        }
+        let launches = self.launches.clone();
         self.task(move |a, m| {
-            for attempt in 0..4 {
-                match a.devices() {
-                    Ok(list) => {
-                        if let Some(d) = list.iter().find(|d| d.name == soloist::DEVICE_NAME) {
-                            return if let Err(e) = a.play(&d.id, Some(body)) { m.fail(e) };
-                        }
-                    }
-                    Err(e) => return m.fail(e),
-                }
-                if let (0, Some(s)) = (attempt, &solo) {
-                    s.send("activate", Value::Null);
-                }
-                std::thread::sleep(Duration::from_millis(700));
-            }
-            match (solo, fallback) {
-                (Some(s), Some(uri)) => s.send("play", json!({"uri": uri})),
-                _ => m.fail(ApiError::NoDevice),
+            let ms = body["position_ms"].as_u64().unwrap_or(0);
+            let wanted = || launches.load(Ordering::Relaxed) == launch_no;
+            match launch(a, &|c, v| solo.send(c, v), body, list, fallback, Duration::from_millis(700), &wanted) {
+                Err(ApiError::LoggedOut) => m.fail(ApiError::LoggedOut),
+                Err(e) if wanted() => m.send(Msg::Unplayed(e, ms)),
+                _ => {}
             }
         });
     }
@@ -1717,6 +1769,10 @@ impl App {
                 self.now.anchor(pos);
                 self.now.speed = 1.0;
                 let play = self.now.playing;
+                if !play {
+                    // Une lecture encore en train de partir ne partira plus.
+                    self.launches.fetch_add(1, Ordering::Relaxed);
+                }
                 match self.direct() {
                     Some(s) => s.send(if play { "play" } else { "pause" }, Value::Null),
                     None => self.remote(if play { "play" } else { "pause" }, Method::PUT, vec![]),
@@ -2263,10 +2319,18 @@ impl App {
         if command == "play" && self.on_this_pc() && self.uses_app() {
             return self.with_app(Want::Resume);
         }
-        if !self.on_this_pc() {
+        let here = self.on_this_pc();
+        if !here {
             query.push(("device_id", self.cfg.output.clone()));
         }
-        self.order(move |a| a.player(method, command, &query.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>()));
+        if self.demo {
+            return;
+        }
+        self.task(move |a, m| match a.player(method, command, &query.iter().map(|(k, v)| (*k, v.as_str())).collect::<Vec<_>>()) {
+            Ok(()) => {}
+            Err(ApiError::NoDevice) if here => m.send(Msg::NoPlace(command)),
+            Err(e) => m.fail(e),
+        });
     }
     fn logout(&mut self, reason: Option<String>) {
         auth::forget();
@@ -2618,6 +2682,25 @@ impl App {
             Msg::Remote(Err(_)) => self.next_poll = Instant::now() + Duration::from_secs(60),
             Msg::Queue(current, q) => self.on_queue(current, q, None),
             Msg::Skipped => self.now.sent(),
+            // Le lecteur s'est réveillé entre-temps : il dira lui-même où il en est.
+            Msg::NoPlace(_) if self.solo_active => if let Some(s) = self.direct() {
+                s.send("get_state", Value::Null);
+            },
+            Msg::NoPlace("play" | "next" | "previous") if self.now.track.is_some() => self.take_up(None),
+            Msg::NoPlace("pause" | "seek" | "volume") if self.now.track.is_some() => self.rest(self.now.position()),
+            Msg::NoPlace(_) => self.failed(ApiError::NoDevice),
+            Msg::Unplayed(e, ms) => {
+                if let Some(s) = self.direct() {
+                    // L'ancien titre joue peut-être encore.
+                    s.send("get_state", Value::Null);
+                } else {
+                    self.rest(ms);
+                }
+                match e {
+                    ApiError::NoDevice => self.toast("Le lecteur de Waves ne répond pas encore. Appuie de nouveau sur lecture.", true),
+                    e => self.failed(e),
+                }
+            }
             Msg::App(r) => self.on_app(r),
             Msg::Installed(what, r) => self.on_installed(what, r),
             Msg::Usage(u) => {
@@ -3226,6 +3309,37 @@ mod tests {
         n.context = Some("spotify:artist:a".into());
         let x = Resume::new(&n).unwrap();
         assert_eq!((x.body["uris"].as_array().unwrap().len(), &x.body["uris"][0]), (4, &json!(list[0].uri)));
+    }
+    /// Lance contre un faux Spotify ; rend le résultat, les corps reçus par « play » et les ordres donnés à Soloist.
+    fn try_launch(answers: Vec<(&'static str, &'static str)>, body: Value, wanted: &dyn Fn() -> bool) -> (Res<()>, Vec<String>, Vec<String>) {
+        let (api, h) = crate::api::tests::server(answers.into_iter().map(|(s, b)| (s, "", b)).collect());
+        let told = std::cell::RefCell::new(vec![]);
+        let r = launch(&api, &|c, v| told.borrow_mut().push(format!("{c} {v}")), body, vec!["spotify:track:a".into(), "spotify:track:b".into()], Some("spotify:track:a".into()), Duration::from_millis(5), wanted);
+        let plays = h.join().unwrap().into_iter().filter(|r| r.starts_with("PUT /me/player/play?device_id=w ")).map(|r| r.split("\r\n\r\n").nth(1).unwrap().to_owned()).collect();
+        (r, plays, told.into_inner())
+    }
+    const LISTED: (&str, &str) = ("200 OK", r#"{"devices":[{"id":"w","name":"Waves","type":"Speaker"}]}"#);
+    const ABSENT: (&str, &str) = ("404 Not Found", r#"{"error":{"status":404,"message":"Device not found"}}"#);
+    const DONE: (&str, &str) = ("204 No Content", "");
+    #[test]
+    fn lecteur_pas_encore_pret() {
+        let body = json!({"context_uri": "spotify:playlist:p", "offset": {"uri": "spotify:track:a"}, "position_ms": 61_000});
+        // Pas encore dans la liste, puis inconnu, puis prêt : rien ne s'affiche.
+        let (r, plays, told) = try_launch(vec![("200 OK", r#"{"devices":[]}"#), LISTED, ABSENT, LISTED, DONE], body.clone(), &|| true);
+        assert_eq!((r, plays.len(), told.as_slice()), (Ok(()), 2, ["activate null".to_string()].as_slice()));
+        assert_eq!(serde_json::from_str::<Value>(&plays[1]).unwrap(), body);
+        // La playlist est refusée : les titres la remplacent, au même endroit.
+        let (r, plays, _) = try_launch(vec![LISTED, ABSENT, LISTED, ABSENT, LISTED, ABSENT, LISTED, ABSENT, LISTED, DONE], body.clone(), &|| true);
+        assert_eq!(r, Ok(()));
+        assert_eq!(serde_json::from_str::<Value>(plays.last().unwrap()).unwrap(), json!({"uris": ["spotify:track:a", "spotify:track:b"], "position_ms": 61_000}));
+        // Toujours refusé : Soloist s'en charge directement.
+        let (r, _, told) = try_launch([LISTED, ABSENT].repeat(6), body.clone(), &|| true);
+        assert_eq!((r, &told[told.len() - 2..]), (Ok(()), ["play {\"uri\":\"spotify:track:a\"}".to_string(), "seek {\"position_ms\":61000}".into()].as_slice()));
+        // Un vrai refus s'affiche tout de suite, et un départ abandonné ne demande rien.
+        let (r, _, told) = try_launch(vec![LISTED, ("403 Forbidden", r#"{"error":{"status":403,"reason":"PREMIUM_REQUIRED"}}"#)], body.clone(), &|| true);
+        assert_eq!((r, told.len()), (Err(ApiError::Premium), 0));
+        let (r, plays, told) = try_launch(vec![], body, &|| false);
+        assert_eq!((r, plays.len(), told.len()), (Ok(()), 0, 0));
     }
     #[test]
     fn retrouve_la_musique_d_hier() {

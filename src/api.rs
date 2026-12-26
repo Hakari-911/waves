@@ -152,6 +152,8 @@ impl Api {
                     return Err(match v["error"]["reason"].as_str() {
                         Some("PREMIUM_REQUIRED") => ApiError::Premium,
                         Some("NO_ACTIVE_DEVICE") => ApiError::NoDevice,
+                        // « Device not found », sans autre précision : c'est le lecteur qui manque, pas la musique.
+                        _ if code == 404 && path.starts_with("/me/player") => ApiError::NoDevice,
                         _ => ApiError::Other(code, s(&v["error"], "message")),
                     });
                 }
@@ -325,12 +327,12 @@ impl Api {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::io::{Read, Write};
 
     /// Faux serveur : donne les réponses dans l'ordre et note les requêtes reçues.
-    fn server(answers: Vec<(&'static str, &'static str, &'static str)>) -> (Api, std::thread::JoinHandle<Vec<String>>) {
+    pub fn server(answers: Vec<(&'static str, &'static str, &'static str)>) -> (Api, std::thread::JoinHandle<Vec<String>>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let api = Api::for_test(format!("http://{}", l.local_addr().unwrap()));
         let h = std::thread::spawn(move || {
@@ -369,6 +371,10 @@ mod tests {
         assert_eq!(api.me().err(), Some(ApiError::Quota));
         let (api, _h) = server(vec![("404 Not Found", "", r#"{"error":{"status":404,"reason":"NO_ACTIVE_DEVICE"}}"#)]);
         assert_eq!(api.player(Method::PUT, "pause", &[]), Err(ApiError::NoDevice));
+        let absent = r#"{"error":{"status":404,"message":"Device not found"}}"#;
+        let (api, _h) = server(vec![("404 Not Found", "", absent), ("404 Not Found", "", absent)]);
+        assert_eq!(api.play("x", None), Err(ApiError::NoDevice));
+        assert!(matches!(api.track("x"), Err(ApiError::Other(404, _))));
     }
     #[test]
     fn rien_en_lecture() {
