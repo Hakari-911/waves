@@ -621,6 +621,8 @@ pub struct App {
     next_game: Instant,
     /// Créées à la première demande : sans elles, rien n'est envoyé.
     pub lyrics: Option<crate::lyrics::Store>,
+    /// Repères posés par l'utilisateur, titre par titre.
+    pub fits: crate::lyrics::Fits,
     pub translated: Option<crate::translate::Store>,
     /// Graves, médiums et aigus de la musique, tant que `pulse` écoute.
     pub levels: Arc<crate::pulse::Levels>,
@@ -869,6 +871,7 @@ impl App {
             watch: Default::default(),
             next_game: Instant::now(),
             lyrics: None,
+            fits: if demo { Default::default() } else { crate::lyrics::Fits::load() },
             translated: None,
             levels: Default::default(),
             pulse: None,

@@ -66,7 +66,7 @@ impl Store {
             }
         }
         let lines: Vec<String> = match found {
-            Found::Synced(l) => l.iter().map(|l| l.text.clone()).collect(),
+            Found::Synced(l) | Found::Other { lines: l, .. } => l.iter().map(|l| l.text.clone()).collect(),
             Found::Plain(l) => l.clone(),
             _ => return,
         };

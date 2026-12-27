@@ -35,6 +35,15 @@ Licence : GPL-3.0-or-later (imposée par `songrec-lib`, qui calcule l'empreinte 
 <!-- journal -->
 
 <details open>
+<summary><b>1.15.0</b> · 27 décembre 2026 · Paroles des versions slowed</summary>
+
+### Ajouté
+- Les versions slowed, extra slowed, super slowed, reverb, sped up et nightcore montrent les paroles de l'original, à leur vitesse
+- Un chrono en bas du plein écran cale les paroles : clique dessus, puis sur la phrase que tu entends. Waves s'en souvient pour ce titre
+- Un remix sans paroles à lui montre celles de l'original, à caler avec le chrono
+
+</details>
+<details>
 <summary><b>1.14.0</b> · 27 décembre 2026 · Égaliseur</summary>
 
 ### Ajouté
