@@ -212,8 +212,15 @@ fn run(active: &AtomicBool, low: &AtomicU8, stop: &AtomicBool) {
         let (mut voice, mut levels, mut looked) = (Voice::default(), HashMap::<u32, Level>::new(), None::<Instant>);
         let (mut ears, mut knobs) = (vec![], vec![]);
         let (mut last, mut marked) = (Instant::now(), left.is_some());
+        let mut was_held = false;
         loop {
             let leaving = stop.load(Relaxed);
+            // L'égaliseur joue à la place du lecteur : c'est lui qui baisse le son, du même coup de pouce.
+            let held = crate::eq::HELD.load(Relaxed);
+            if std::mem::replace(&mut was_held, held) && !held {
+                levels.clear();
+                looked = None;
+            }
             let on = active.load(Relaxed) && !leaving;
             // Rien à faire : on dort, sauf s'il reste un volume à rendre.
             if !on && voice.k == 0.0 && left.is_none() {
@@ -251,8 +258,17 @@ fn run(active: &AtomicBool, low: &AtomicU8, stop: &AtomicBool) {
                 voice.quiet = CALM;
             }
             let gain = if leaving { 1.0 } else { voice.step(peak, dt, f32::from(low.load(Relaxed)) / 100.0) };
+            crate::eq::duck(gain);
             for (pid, k) in &knobs {
                 let (Some(l), Ok(now)) = (levels.get_mut(pid), k.GetMasterVolume()) else { continue };
+                if held {
+                    // Ce qui était baissé est rendu une fois, puis on n'y touche plus.
+                    if l.set != l.base && (now - l.set).abs() <= 0.015 {
+                        let _ = k.SetMasterVolume(l.base, std::ptr::null());
+                    }
+                    l.set = l.base;
+                    continue;
+                }
                 l.seen(now);
                 if gain < 1.0 && !marked {
                     let _ = crate::config::write_atomic(&trace(), &serde_json::to_string(&Trace { base: l.base }).unwrap_or_default());
@@ -265,7 +281,8 @@ fn run(active: &AtomicBool, low: &AtomicU8, stop: &AtomicBool) {
                     }
                 }
             }
-            if gain == 1.0 && marked && left.is_none() {
+            crate::eq::LOWERED.store(levels.values().any(|l| l.set != l.base), Relaxed);
+            if (gain == 1.0 || held) && marked && left.is_none() {
                 let _ = std::fs::remove_file(trace());
                 marked = false;
             }
@@ -275,6 +292,8 @@ fn run(active: &AtomicBool, low: &AtomicU8, stop: &AtomicBool) {
             // Un salon silencieux se surveille sans hâte.
             std::thread::park_timeout(Duration::from_millis(if ears.is_empty() { 400 } else if voice.k > 0.0 && voice.k < 1.0 { 20 } else { 50 }));
         }
+        crate::eq::duck(1.0);
+        crate::eq::LOWERED.store(false, Relaxed);
         (ears, knobs) = (vec![], vec![]);
         drop((ears, knobs, devices));
         CoUninitialize();

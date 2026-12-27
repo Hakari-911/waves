@@ -3,6 +3,15 @@
 Ce fichier est aussi celui que Waves affiche dans Paramètres, Update log.
 
 <details open>
+<summary><b>1.14.0</b> · 27 décembre 2026 · Égaliseur</summary>
+
+### Ajouté
+- Un égaliseur à dix bandes dans Paramètres, Égaliseur : une courbe dont on tire les points, et dix sons tout prêts (Basses, Voix, Rock, Électro, Rap, Nuit…)
+- Il ne règle que la musique de ce PC, avec Soloist comme avec l'app Spotify, et suit la baisse du son pendant les voix Discord
+- « À moi » retient ton dernier réglage fait à la main
+
+</details>
+<details>
 <summary><b>1.13.1</b> · 27 décembre 2026 · La pochette au centre du vinyle</summary>
 
 ### Modifié

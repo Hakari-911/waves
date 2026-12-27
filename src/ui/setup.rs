@@ -192,8 +192,9 @@ pub fn player_notice(ui: &mut Ui, cx: &mut Cx, st: &SoloState, choice: Option<(P
 }
 
 /// Les pages, dans l'ordre de la colonne.
-pub const PAGES: [(SetPage, &str, &str, &str); 12] = [
+pub const PAGES: [(SetPage, &str, &str, &str); 13] = [
     (SetPage::Sound, icon::SPEAKER_HIGH, "Son", "Ce qui joue la musique sur ce PC."),
+    (SetPage::Eq, icon::EQUALIZER, "Égaliseur", "Plus de basses, plus d'aigus, ou le son que tu veux."),
     (SetPage::Window, icon::APP_WINDOW, "Fenêtre", "Démarrer, réduire, fermer, et taille de l'interface."),
     (SetPage::Layout, icon::LAYOUT, "Disposition", "La place de chaque bloc, et l'ordre de ce qu'ils contiennent."),
     (SetPage::Capsule, icon::PILL, "Capsule", "Sa couleur, sa taille et ce qu'elle montre."),
@@ -263,6 +264,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
         ui.add_space(10.0);
         match page {
             SetPage::Sound => sound(app, ui, &th),
+            SetPage::Eq => super::eq::page(app, ui, &th),
             SetPage::Window => window(app, ui, &th),
             SetPage::Layout => super::arrange::page(app, ui, &th),
             SetPage::Capsule => capsule(app, ui, &th),

@@ -381,6 +381,7 @@ pub enum SetPage {
     About,
     /// Ajoutée plus tard : son rang ici sert au succès « Curieux », il ne doit pas décaler les autres.
     Layout,
+    Eq,
 }
 struct Toast {
     text: String,
@@ -561,6 +562,7 @@ pub struct App {
     hide_first: u8,
     kept: Instant,
     duck: Option<crate::duck::Duck>,
+    pub eq: Option<crate::eq::Eq>,
     /// Démarré sans réseau : on réessaiera.
     retry: Option<Instant>,
     born: Instant,
@@ -782,6 +784,7 @@ impl App {
             hide_first: 0,
             kept: Instant::now(),
             duck: None,
+            eq: None,
             retry: None,
             born: Instant::now(),
             cfg,
@@ -962,6 +965,7 @@ impl App {
             app.enter_demo();
         } else {
             app.setup_media();
+            crate::eq::mend();
             app.resume();
         }
         if matches!(app.session, Session::In) && (!demo || std::env::var_os("WAVES_REPRISE").is_some()) {
@@ -1521,6 +1525,21 @@ impl App {
     /// La vue plein écran, ou la veille, est devant les yeux.
     fn on_stage(&self) -> bool {
         self.veille.on() || (self.scene.open && !self.hidden && !self.minimized)
+    }
+    /// Tient l'égaliseur en marche tant que la musique sort de ce PC.
+    pub fn mind_eq(&mut self) {
+        #[cfg(feature = "capture")]
+        let real = !self.demo || std::env::var_os("WAVES_LECTEUR").is_some();
+        #[cfg(not(feature = "capture"))]
+        let real = !self.demo;
+        if !self.cfg.eq.on || !real || !matches!(self.session, Session::In) || !self.on_this_pc() {
+            self.eq = None;
+        } else if let Some(e) = &self.eq {
+            e.set(self.cfg.eq.safe());
+        } else if !self.cfg.eq.flat() {
+            // À plat, le son passe tel quel : inutile de s'en mêler.
+            self.eq = Some(crate::eq::Eq::start(self.cfg.eq.safe()));
+        }
     }
     /// Écoute le rythme, seulement tant que les vagues se voient.
     fn mind_beat(&mut self) {
@@ -3336,6 +3355,7 @@ impl App {
         self.tell_discord();
         self.mind_voices();
         self.mind_beat();
+        self.mind_eq();
         self.watch_games(ctx);
         ui::veille::watch(self);
         self.mind_feats();
@@ -4009,6 +4029,7 @@ impl eframe::App for App {
         ui::mini::cloak(self.hwnd, true);
         ui::mini::cloak_titled(ui::island::TITLE);
         // Le volume est rendu avant que le lecteur ne parte.
+        self.eq = None;
         self.duck = None;
         self.feats.save();
         self.stats.save();

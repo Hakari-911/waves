@@ -168,7 +168,7 @@ fn run(levels: &Levels, stop: &AtomicBool) {
 }
 
 #[cfg(windows)]
-mod win {
+pub mod win {
     use super::*;
     use std::mem::ManuallyDrop;
     use std::sync::mpsc;
@@ -187,7 +187,7 @@ mod win {
         }
     }
     /// Le son d'un seul programme, tel qu'il sort.
-    fn client(pid: u32) -> Result<IAudioClient> {
+    pub fn client(pid: u32) -> Result<IAudioClient> {
         let mut want = AUDIOCLIENT_ACTIVATION_PARAMS {
             ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
             Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 { ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: pid, ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE } },
@@ -224,9 +224,11 @@ mod win {
                         let (mut data, mut n, mut flags) = (std::ptr::null_mut(), 0, 0);
                         sound.GetBuffer(&mut data, &mut n, &mut flags, None, None)?;
                         let quiet = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null();
+                        // Avec l'égaliseur, le lecteur joue tout bas : on lui rend sa force.
+                        let up = crate::eq::regain();
                         for i in 0..n as usize {
-                            let x = if quiet { 0.0 } else { let f = data.cast::<f32>().add(i * 2); (f.read_unaligned() + f.add(1).read_unaligned()) * 0.5 };
-                            if let Some(v) = ear.push(if x.is_finite() { x } else { 0.0 }) {
+                            let x = if quiet { 0.0 } else { let f = data.cast::<f32>().add(i * 2); (f.read_unaligned() + f.add(1).read_unaligned()) * 0.5 * up };
+                            if let Some(v) = ear.push(if x.is_finite() { x.clamp(-1.5, 1.5) } else { 0.0 }) {
                                 levels.set(v);
                             }
                         }

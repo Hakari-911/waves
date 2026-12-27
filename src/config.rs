@@ -111,6 +111,7 @@ pub struct Config {
     /// Baisse la musique quand quelqu'un parle sur Discord, à ce volume en %.
     pub duck: bool,
     pub duck_to: u8,
+    pub eq: crate::eq::Setting,
     /// Lance la playlist d'un jeu quand il s'ouvre.
     pub play_games: bool,
     pub games: Vec<crate::games::Game>,
@@ -179,6 +180,7 @@ impl Default for Config {
             capsule_on: true,
             duck: true,
             duck_to: 35,
+            eq: Default::default(),
             play_games: true,
             games: vec![],
             seen_games: vec![],

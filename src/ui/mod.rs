@@ -2,6 +2,7 @@
 pub mod arrange;
 pub mod choice;
 pub mod colors;
+pub mod eq;
 pub mod feats;
 pub mod fx;
 pub mod glass;

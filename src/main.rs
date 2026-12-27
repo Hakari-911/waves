@@ -9,6 +9,7 @@ mod config;
 mod demo;
 mod discord;
 mod duck;
+mod eq;
 mod feats;
 mod games;
 mod images;
@@ -98,6 +99,10 @@ fn window_icon() -> egui::IconData {
 fn main() -> eframe::Result {
     let has = |x: &str| std::env::args().any(|a| a == x);
     let demo = has("--demo");
+    if let Some(parent) = std::env::args().skip_while(|a| a != "--rends-le-son").nth(1).and_then(|p| p.parse().ok()) {
+        eq::guard(parent);
+        return Ok(());
+    }
     if has("--desinstaller") {
         install::remove(|| install::make_room(MUTEX));
         return Ok(());
