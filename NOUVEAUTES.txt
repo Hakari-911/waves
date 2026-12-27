@@ -1,0 +1,4 @@
+Ajouté
+- Un égaliseur à dix bandes dans Paramètres, Égaliseur : une courbe dont on tire les points, et dix sons tout prêts (Basses, Voix, Rock, Électro, Rap, Nuit…)
+- Il ne règle que la musique de ce PC, avec Soloist comme avec l'app Spotify, et suit la baisse du son pendant les voix Discord
+- « À moi » retient ton dernier réglage fait à la main
