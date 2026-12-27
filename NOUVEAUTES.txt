@@ -1,0 +1,4 @@
+Ajouté
+- La barre du haut est optionnelle : à part, fondue à côté de la recherche, ou cachée jusqu'à ce que la souris touche le haut de la fenêtre
+- Trois styles de boutons : ronds à droite, ronds à gauche, ou symboles de Windows
+- La barre peut être noire ou aux couleurs du thème
