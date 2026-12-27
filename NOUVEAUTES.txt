@@ -1,0 +1,2 @@
+Ajouté
+- « Utiliser la capsule » dans Paramètres, Capsule. Éteinte, elle ne s'ouvre plus : Waves se réduit normalement dans la barre des tâches, et démarre rangé près de l'horloge avec Windows
