@@ -379,11 +379,11 @@ fn sound(app: &mut App, ui: &mut Ui, th: &Theme) {
 fn window(app: &mut App, ui: &mut Ui, th: &Theme) {
     if crate::install::settled() {
         let mut on = app.cfg.startup.unwrap_or(false);
-        if toggle(ui, th, &mut on, "Démarrer avec Windows, en capsule") {
+        if toggle(ui, th, &mut on, if app.cfg.capsule_on { "Démarrer avec Windows, en capsule" } else { "Démarrer avec Windows, rangé près de l'horloge" }) {
             app.acts.push(Action::Startup(on));
         }
     }
-    if toggle(ui, th, &mut app.cfg.mini_auto, "Passer en capsule quand je réduis Waves") {
+    if app.cfg.capsule_on && toggle(ui, th, &mut app.cfg.mini_auto, "Passer en capsule quand je réduis Waves") {
         app.acts.push(Action::SaveConfig);
     }
     if toggle(ui, th, &mut app.cfg.close_hides, "Garder la musique quand je ferme la fenêtre") {
@@ -437,6 +437,17 @@ fn window(app: &mut App, ui: &mut Ui, th: &Theme) {
     });
 }
 fn capsule(app: &mut App, ui: &mut Ui, th: &Theme) {
+    if toggle(ui, th, &mut app.cfg.capsule_on, "Utiliser la capsule") {
+        if app.mini {
+            app.acts.push(Action::MiniClose);
+        }
+        app.acts.push(Action::SaveConfig);
+    }
+    if !app.cfg.capsule_on {
+        dim(ui, th, "Elle ne s'ouvre plus : Waves se réduit normalement dans la barre des tâches, et son bouton quitte le lecteur. Tes réglages de capsule sont gardés.");
+        return;
+    }
+    ui.add_space(8.0);
     let before = app.cfg.capsule.clone();
     let key = ui.scope_id().with("etat-apercu");
     let mut state: u8 = ui.data(|d| d.get_temp(key)).unwrap_or(0);
@@ -559,7 +570,7 @@ fn games(app: &mut App, ui: &mut Ui, th: &Theme) {
     if toggle(ui, th, &mut app.cfg.play_games, "Lancer la playlist d'un jeu quand je l'ouvre") {
         app.acts.push(Action::SaveConfig);
     }
-    if toggle(ui, th, &mut app.cfg.tuck, "Rentrer la capsule dans le bord quand un jeu est en plein écran") {
+    if app.cfg.capsule_on && toggle(ui, th, &mut app.cfg.tuck, "Rentrer la capsule dans le bord quand un jeu est en plein écran") {
         app.acts.push(Action::SaveConfig);
     }
     section(ui, "Mes jeux");

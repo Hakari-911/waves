@@ -106,6 +106,8 @@ pub struct Config {
     pub capsule: Capsule,
     /// Le mini-lecteur s'ouvre seul quand la fenêtre est réduite.
     pub mini_auto: bool,
+    /// Éteinte, la capsule ne s'ouvre plus d'aucune façon.
+    pub capsule_on: bool,
     /// Baisse la musique quand quelqu'un parle sur Discord, à ce volume en %.
     pub duck: bool,
     pub duck_to: u8,
@@ -165,6 +167,7 @@ impl Default for Config {
             island_at: None,
             capsule: Capsule::default(),
             mini_auto: true,
+            capsule_on: true,
             duck: true,
             duck_to: 35,
             play_games: true,

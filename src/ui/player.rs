@@ -70,7 +70,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let way = if swap { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
         let mut c = child(ui, "options", zone, way);
         c.spacing_mut().item_spacing.x = 4.0;
-        let mut list: Vec<Tool> = app.cfg.layout.tools.iter().filter(|x| x.1).map(|x| x.0).collect();
+        let mut list: Vec<Tool> = app.cfg.layout.tools.iter().filter(|x| x.1 && (x.0 != Tool::Mini || app.cfg.capsule_on)).map(|x| x.0).collect();
         if !swap {
             list.reverse();
         }

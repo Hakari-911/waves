@@ -18,6 +18,7 @@ pub struct Tray {
     title: MenuItem,
     toggle: MenuItem,
     shown: (String, bool),
+    mini: MenuItem,
 }
 fn which(id: &MenuId) -> Option<Click> {
     ITEMS.iter().find(|(k, _)| *id == *k).map(|x| x.1)
@@ -29,6 +30,7 @@ impl Tray {
         let item = |id: &str, text: &str| MenuItem::with_id(id, text, true, None);
         let title = MenuItem::new("Rien en lecture", false, None);
         let toggle = item("lecture", "Lecture");
+        let mini = item("mini", "Mini-lecteur");
         let menu = Menu::new();
         menu.append_items(&[
             &title,
@@ -37,7 +39,7 @@ impl Tray {
             &item("suivant", "Titre suivant"),
             &item("precedent", "Titre précédent"),
             &PredefinedMenuItem::separator(),
-            &item("mini", "Mini-lecteur"),
+            &mini,
             &item("ouvrir", "Ouvrir Waves"),
             &PredefinedMenuItem::separator(),
             &item("quitter", "Quitter"),
@@ -56,7 +58,13 @@ impl Tray {
                 send(Click::Open);
             }
         }));
-        Some(Self { icon, title, toggle, shown: Default::default() })
+        Some(Self { icon, title, toggle, shown: Default::default(), mini })
+    }
+    /// Grise « Mini-lecteur » quand la capsule est éteinte.
+    pub fn allow_mini(&self, on: bool) {
+        if self.mini.is_enabled() != on {
+            self.mini.set_enabled(on);
+        }
     }
     pub fn update(&mut self, song: &str, playing: bool) {
         if self.shown.0 == song && self.shown.1 == playing {

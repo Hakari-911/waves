@@ -3,6 +3,13 @@
 Ce fichier est aussi celui que Waves affiche dans Paramètres, Update log.
 
 <details open>
+<summary><b>1.11.0</b> · 27 décembre 2026 · Capsule désactivable</summary>
+
+### Ajouté
+- « Utiliser la capsule » dans Paramètres, Capsule. Éteinte, elle ne s'ouvre plus : Waves se réduit normalement dans la barre des tâches, et démarre rangé près de l'horloge avec Windows
+
+</details>
+<details>
 <summary><b>1.10.0</b> · 27 décembre 2026 · Disposition au choix</summary>
 
 ### Ajouté

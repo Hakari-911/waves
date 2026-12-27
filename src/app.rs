@@ -942,7 +942,11 @@ impl App {
         if std::env::args().any(|a| a == "--capsule") {
             // Sans compte ou sans icône près de l'horloge, la capsule ne servirait à rien.
             app.hidden = matches!(app.session, Session::In) && app.tray.is_some();
-            app.acts.push(if app.hidden { Action::Mini } else { Action::ShowWindow });
+            if !app.hidden {
+                app.acts.push(Action::ShowWindow);
+            } else if app.cfg.capsule_on {
+                app.acts.push(Action::Mini);
+            }
             if app.hidden {
                 // La fenêtre se montre d'elle-même après son premier dessin : sous cape, on ne la voit pas,
                 // puis elle est vraiment cachée. `show_window` ôtera la cape.
@@ -2285,6 +2289,7 @@ impl App {
             // Une transformation à la fois.
             Action::Mini | Action::ShowWindow if self.morph.is_some() || self.waiting_shot.is_some() => {}
             Action::Mini if self.mini => self.act(Action::MiniClose, ctx),
+            Action::Mini if !self.cfg.capsule_on => self.toast("La capsule est désactivée. Tu peux la rallumer dans Paramètres, Capsule.", false),
             Action::Full(true) => {
                 if self.now.track.is_none() {
                     return self.toast("Choisis d'abord un titre.", false);
@@ -2447,7 +2452,7 @@ impl App {
         use windows_sys::Win32::Graphics::Dwm::*;
         // L'animation de Windows gênerait celle vers la capsule ; pour agrandir ou rétablir, elle est la bienvenue.
         let growing = self.grow.is_some_and(|t| t.elapsed() < Duration::from_millis(700));
-        let on = self.cfg.mini_auto && self.th.animation > 0.0 && !growing;
+        let on = self.cfg.mini_auto && self.cfg.capsule_on && self.th.animation > 0.0 && !growing;
         if self.hwnd != 0 && self.quick_hide != Some(on) {
             if self.quick_hide.is_none() {
                 // Sans la barre de Windows, les coins arrondis se demandent.
@@ -2511,7 +2516,7 @@ impl App {
         ctx.request_repaint_of(egui::ViewportId::ROOT);
     }
     fn wants_auto_mini(&self) -> bool {
-        self.cfg.mini_auto && matches!(self.session, Session::In) && self.now.track.is_some()
+        self.cfg.capsule_on && self.cfg.mini_auto && matches!(self.session, Session::In) && self.now.track.is_some()
     }
     /// Réduire ouvre le mini-lecteur, revenir le ferme. La fenêtre reste dans la barre des tâches.
     fn follow_minimize(&mut self, ctx: &egui::Context) {
@@ -3237,6 +3242,7 @@ impl App {
         if let Some(t) = &mut self.tray {
             let song = self.now.track.as_ref().map(|t| format!("{} - {}", t.name, t.artist_line())).unwrap_or_default();
             t.update(&song, self.now.playing);
+            t.allow_mini(self.cfg.capsule_on);
         }
         if let Some(m) = &mut self.media {
             let key = (self.now.track.as_ref().map(|t| format!("{}{}", t.uri, t.cover.large.is_some())).unwrap_or_default(), self.now.playing);
