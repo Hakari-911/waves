@@ -1,0 +1,16 @@
+Ajouté
+- Changer les titres de place dans tes playlists : à la souris, par le menu du titre (monter, descendre, premier, dernier) ou avec Alt + Maj + ↑ ↓
+- Les raccourcis clavier de Spotify, et les flèches pour se déplacer dans une liste. Tous sont dans Paramètres, Version et aide
+- On peut cacher la colonne des playlists (Alt + Maj + L)
+- Couleurs du thème : une maquette de Waves où l'on touche ce qu'on veut changer, avec la palette à côté
+- Une seule couleur, au choix ou tirée de la pochette, peut recolorer tout le thème
+- Annuler et refaire dans les couleurs (Ctrl + Z, Ctrl + Y), et un avertissement quand les textes se lisent mal
+- Réglage pour relancer la musique toute seule à l'ouverture de Waves, coupé au départ
+- La fenêtre s'agrandit et reprend sa taille avec une animation
+
+Modifié
+- Ctrl + F filtre la liste ouverte, comme dans Spotify. La recherche reste sur Ctrl + K
+
+Corrigé
+- Après une fermeture, la musique reprend là où elle s'était arrêtée : Waves surveille le départ et corrige s'il repart du début
+- À la fermeture, le lecteur est mis en pause avant d'être coupé : Spotify ne croit plus qu'il joue encore
