@@ -35,6 +35,20 @@ Licence : GPL-3.0-or-later (imposée par `songrec-lib`, qui calcule l'empreinte 
 <!-- journal -->
 
 <details open>
+<summary><b>1.13.0</b> · 27 décembre 2026 · Vinyle, vagues en rythme, bilan et paroles traduites</summary>
+
+### Ajouté
+- Un vinyle qui tourne à côté de la pochette, en plein écran, aux couleurs de l'album. Il ralentit en pause
+- Les vagues du plein écran peuvent suivre les graves, les voix et les aigus de la musique
+- Page « Bilan » : temps d'écoute, titres et artistes préférés par semaine, mois, année ou depuis toujours, et les préférés que Spotify calcule
+- Traduction sous chaque ligne de paroles, en six langues
+- Un bouton pour chacun en bas du plein écran, et leurs réglages dans Paramètres, Plein écran
+
+### Modifié
+- Une nouvelle icône prend sa place habituelle dans une barre déjà rangée, au lieu d'aller tout au bout
+
+</details>
+<details>
 <summary><b>1.12.0</b> · 27 décembre 2026 · Mises à jour annoncées tout de suite</summary>
 
 ### Ajouté

@@ -31,6 +31,7 @@ pub enum Icon {
     Albums,
     Queue,
     Video,
+    Recap,
     /// Ce qui vient après est poussé à l'autre bout de la barre.
     Gap,
     Themes,
@@ -54,7 +55,7 @@ pub enum Tool {
 /// Une liste dont on change l'ordre, et dont on cache des éléments.
 pub type Order<T> = Vec<(T, bool)>;
 
-pub const ICONS: [Icon; 9] = [Icon::Home, Icon::Search, Icon::Liked, Icon::Albums, Icon::Queue, Icon::Video, Icon::Gap, Icon::Themes, Icon::Settings];
+pub const ICONS: [Icon; 10] = [Icon::Home, Icon::Search, Icon::Liked, Icon::Albums, Icon::Queue, Icon::Video, Icon::Recap, Icon::Gap, Icon::Themes, Icon::Settings];
 pub const PARTS: [Part; 4] = [Part::Resume, Part::Playlists, Part::Tracks, Part::Artists];
 pub const TOOLS: [Tool; 5] = [Tool::Queue, Tool::Devices, Tool::Mini, Tool::Volume, Tool::Full];
 
@@ -90,7 +91,11 @@ impl Layout {
         fn fix<T: Copy + PartialEq>(l: &mut Order<T>, full: &[T]) {
             let mut seen: Vec<T> = vec![];
             l.retain(|(x, _)| !seen.contains(x) && { seen.push(*x); true });
-            l.extend(full.iter().filter(|x| !seen.contains(x)).map(|x| (*x, true)));
+            // Un nouveau venu se range après celui qui le précède d'habitude, pas tout au bout.
+            for (n, x) in full.iter().enumerate().filter(|(_, x)| !seen.contains(x)) {
+                let at = full[..n].iter().rev().find_map(|b| l.iter().position(|y| y.0 == *b)).map_or(0, |i| i + 1);
+                l.insert(at, (*x, true));
+            }
         }
         fix(&mut self.icons, &ICONS);
         fix(&mut self.home, &PARTS);
@@ -229,7 +234,9 @@ mod tests {
     fn fichier_abime_repare() {
         let mut l: Layout = serde_json::from_str(r#"{"search":"Left","icons":[["Queue",false],["Queue",true],["Home",true]]}"#).unwrap();
         l.sanitize();
-        assert_eq!((l.search, l.icons.len(), l.icons[0], l.icons[1]), (Side::Top, 9, (Icon::Queue, false), (Icon::Home, true)));
+        let at = |i: Icon| l.icons.iter().position(|x| x.0 == i).unwrap();
+        assert_eq!((l.search, l.icons.len(), l.icons[0]), (Side::Top, 10, (Icon::Queue, false)));
+        assert!(at(Icon::Queue) < at(Icon::Home) && at(Icon::Home) + 1 == at(Icon::Search) && at(Icon::Video) + 1 == at(Icon::Recap) && at(Icon::Themes) + 1 == at(Icon::Settings), "{:?}", l.icons);
         for (_, mut p, _) in presets() {
             let before = p.clone();
             p.sanitize();
@@ -241,9 +248,9 @@ mod tests {
     fn groupes_de_la_barre() {
         let mut l = Layout::default();
         let (a, b) = l.groups();
-        assert_eq!((a.len(), b), (6, vec![Icon::Themes, Icon::Settings]));
-        l.icons[6].1 = false;
-        assert_eq!((l.groups().0.len(), l.groups().1.len()), (8, 0));
+        assert_eq!((a.len(), b), (7, vec![Icon::Themes, Icon::Settings]));
+        l.icons[7].1 = false;
+        assert_eq!((l.groups().0.len(), l.groups().1.len()), (9, 0));
         l.icons.iter_mut().for_each(|x| x.1 = x.0 == Icon::Gap);
         assert!(!l.rail_shown() && l.order(true).iter().all(|x| x.0 != Block::Rail));
     }

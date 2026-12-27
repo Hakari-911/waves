@@ -231,11 +231,12 @@ impl Api {
         let mut seen = std::collections::HashSet::new();
         Ok(list(&v["items"], Track::parse_entry).into_iter().filter(|t| seen.insert(t.uri.clone())).collect())
     }
-    pub fn top_tracks(&self) -> Res<Vec<Track>> {
-        Ok(list(&self.get("/me/top/tracks", &[("limit", "50"), ("time_range", "short_term")])?["items"], Track::parse))
+    /// `range` : « short_term » (quatre semaines), « medium_term » (six mois) ou « long_term » (un an).
+    pub fn top_tracks(&self, range: &str) -> Res<Vec<Track>> {
+        Ok(list(&self.get("/me/top/tracks", &[("limit", "50"), ("time_range", range)])?["items"], Track::parse))
     }
-    pub fn top_artists(&self) -> Res<Vec<Artist>> {
-        Ok(list(&self.get("/me/top/artists", &[("limit", "20"), ("time_range", "short_term")])?["items"], Artist::parse))
+    pub fn top_artists(&self, range: &str) -> Res<Vec<Artist>> {
+        Ok(list(&self.get("/me/top/artists", &[("limit", "20"), ("time_range", range)])?["items"], Artist::parse))
     }
     pub fn saved_albums(&self) -> Res<Vec<Album>> {
         Ok(list(&self.get("/me/albums", &[("limit", "50")])?["items"], |v| Album::parse(&v["album"])))

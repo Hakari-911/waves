@@ -4216,7 +4216,7 @@ dependencies = [
 
 [[package]]
 name = "waves"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "base64 0.22.1",
  "deunicode",
@@ -4239,6 +4239,7 @@ dependencies = [
  "tray-icon",
  "tungstenite",
  "windows",
+ "windows-core",
  "windows-sys 0.61.2",
  "winit",
  "winresource",

@@ -34,6 +34,7 @@ pub enum View {
     Artist(String),
     Queue,
     Video,
+    Recap,
     Themes,
     Settings,
 }
@@ -404,6 +405,8 @@ enum Msg {
     Playlists(Res<Vec<Playlist>>),
     Recent(Res<Vec<Track>>),
     Top(Res<Vec<Track>>),
+    /// Préférés d'une période de Spotify, pour le bilan.
+    Tops(usize, Res<(Vec<Track>, Vec<Artist>)>),
     TopArtists(Res<Vec<Artist>>),
     Albums(Res<Vec<Album>>),
     Head(View, u64, Head),
@@ -616,6 +619,12 @@ pub struct App {
     next_game: Instant,
     /// Créées à la première demande : sans elles, rien n'est envoyé.
     pub lyrics: Option<crate::lyrics::Store>,
+    pub translated: Option<crate::translate::Store>,
+    /// Graves, médiums et aigus de la musique, tant que `pulse` écoute.
+    pub levels: Arc<crate::pulse::Levels>,
+    pulse: Option<crate::pulse::Pulse>,
+    pub stats: crate::stats::Stats,
+    pub recap: ui::recap::RecapState,
     /// Sauts envoyés un par un : en parallèle, Spotify en perd.
     skips: mpsc::Sender<(&'static str, Option<String>)>,
     pub app_state: AppState,
@@ -857,6 +866,11 @@ impl App {
             watch: Default::default(),
             next_game: Instant::now(),
             lyrics: None,
+            translated: None,
+            levels: Default::default(),
+            pulse: None,
+            stats: crate::stats::Stats::load(),
+            recap: Default::default(),
             asked_details: HashSet::new(),
             media: None,
             media_shown: Default::default(),
@@ -905,6 +919,7 @@ impl App {
                     w if w.starts_with("lien ") => mail.send(Msg::Lien(w[5..].into())),
                     w if w.starts_with("page ") => mail.send(Msg::Essai(Action::Settings(ui::setup::PAGES[w[5..].parse().unwrap_or(0)].0))),
                     "accueil" => mail.send(Msg::Essai(Action::Go(View::Home))),
+                    "bilan" => mail.send(Msg::Essai(Action::Go(View::Recap))),
                     "themes" => mail.send(Msg::Essai(Action::Go(View::Themes))),
                     "liste" => mail.send(Msg::Essai(Action::Go(View::Playlist("demo0".into())))),
                     w if w.starts_with("touche ") => {
@@ -1034,8 +1049,8 @@ impl App {
     }
     fn load_home(&self) {
         self.ask(|a| a.recent(), Msg::Recent);
-        self.ask(|a| a.top_tracks(), Msg::Top);
-        self.ask(|a| a.top_artists(), Msg::TopArtists);
+        self.ask(|a| a.top_tracks("short_term"), Msg::Top);
+        self.ask(|a| a.top_artists("short_term"), Msg::TopArtists);
     }
     fn load_playlists(&mut self) {
         self.playlists_loading = !self.demo;
@@ -1047,6 +1062,7 @@ impl App {
         self.me = Named { name: "Toi".into(), id: "demo".into() };
         self.playlists = crate::demo::playlists();
         self.albums = crate::demo::albums(1);
+        self.stats = crate::stats::Stats::invented();
         self.home = HomeData { recent: crate::demo::tracks(1, 24), top: crate::demo::tracks(4, 20), artists: crate::demo::artists() };
         let mut list = crate::demo::tracks(0, 12);
         let t = list.remove(2);
@@ -1265,7 +1281,9 @@ impl App {
         let playing = self.now.playing && !self.held;
         // Trois quarts d'heure sans un geste : il n'y a sans doute plus personne, sauf devant un jeu ou un film.
         let present = !playing || ui::veille::idle().1 < 45 * 60 || ui::veille::busy_screen();
-        self.feats.tick(&crate::feats::Heard { uri, duration_ms, playing, volume: self.now.volume, present }, self.cfg.feats_listen);
+        let heard = crate::feats::Heard { uri, duration_ms, playing, volume: self.now.volume, present };
+        self.feats.tick(&heard, self.cfg.feats_listen);
+        self.stats.tick(&heard, self.now.track.as_ref(), self.cfg.stats);
         if Instant::now() >= self.next_feats {
             self.next_feats = Instant::now() + Duration::from_secs(2);
             let theme = self.cfg.theme.clone();
@@ -1488,6 +1506,43 @@ impl App {
         let Some(t) = &self.now.track else { return };
         let ctx = &self.mail.ctx;
         self.lyrics.get_or_insert_with(|| { let ctx = ctx.clone(); crate::lyrics::Store::new(move || ctx.request_repaint()) }).want(t);
+    }
+    /// Traduit les paroles à l'écran, si elles sont là et dans une autre langue.
+    pub fn seek_words(&mut self) {
+        if !self.cfg.translate || !self.wants_lyrics() {
+            self.translated = None;
+            return;
+        }
+        let Some(t) = &self.now.track else { return };
+        let Some(found) = self.lyrics.as_ref().and_then(|l| l.get(&t.uri)).filter(|f| f.readable()) else { return };
+        let ctx = &self.mail.ctx;
+        self.translated.get_or_insert_with(|| { let ctx = ctx.clone(); crate::translate::Store::new(move || ctx.request_repaint()) }).want(&t.uri, &self.cfg.translate_to, found);
+    }
+    /// La vue plein écran, ou la veille, est devant les yeux.
+    fn on_stage(&self) -> bool {
+        self.veille.on() || (self.scene.open && !self.hidden && !self.minimized)
+    }
+    /// Écoute le rythme, seulement tant que les vagues se voient.
+    fn mind_beat(&mut self) {
+        let want = self.cfg.beat && self.on_stage() && self.now.playing && !self.held && self.on_this_pc();
+        if !want {
+            self.pulse = None;
+        } else if self.pulse.is_none() {
+            self.pulse = Some(crate::pulse::Pulse::start(self.levels.clone()));
+        }
+    }
+    /// Demande une fois les préférés de Spotify pour la période choisie dans le bilan.
+    pub fn seek_tops(&mut self) {
+        let i = self.recap.far;
+        if std::mem::replace(&mut self.recap.asked[i], true) {
+            return;
+        }
+        if self.demo {
+            self.recap.tops[i] = Some((crate::demo::tracks(4 + i, 20), crate::demo::artists()));
+            return;
+        }
+        let range = ui::recap::RANGES[i];
+        self.ask(move |a| Ok((a.top_tracks(range)?, a.top_artists(range)?)), move |r| Msg::Tops(i, r));
     }
     /// Numéro de l'app Discord : celui de l'utilisateur, sinon celui livré avec Waves.
     pub fn discord_id(&self) -> &str {
@@ -2642,6 +2697,9 @@ impl App {
         self.now.track = None;
         self.now = Now::new(self.cfg.volume);
         self.asked_details.clear();
+        self.recap = Default::default();
+        self.stats.save();
+        self.stats = crate::stats::Stats::load();
         self.close_choice();
         self.guide = None;
         (self.app_state, self.app_device) = (AppState::Closed, None);
@@ -2881,6 +2939,11 @@ impl App {
             }
             Msg::Recent(Ok(t)) => self.home.recent = t,
             Msg::Top(Ok(t)) => self.home.top = t,
+            Msg::Tops(i, Ok(t)) => self.recap.tops[i] = Some(t),
+            Msg::Tops(i, Err(e)) => {
+                (self.recap.asked[i], self.recap.tops[i]) = (true, Some(Default::default()));
+                self.failed(e);
+            }
             Msg::TopArtists(Ok(t)) => self.home.artists = t,
             Msg::Albums(Ok(a)) => self.albums = a,
             Msg::Devices(Ok(d)) => self.devices = d,
@@ -3272,6 +3335,7 @@ impl App {
         }
         self.tell_discord();
         self.mind_voices();
+        self.mind_beat();
         self.watch_games(ctx);
         ui::veille::watch(self);
         self.mind_feats();
@@ -3583,6 +3647,7 @@ impl App {
                 View::Albums => ui::pages::albums(self, ui),
                 View::Queue => ui::pages::queue(self, ui),
                 View::Video => ui::video::show(self, ui),
+                View::Recap => ui::recap::show(self, ui),
                 View::Themes => ui::themes::show(self, ui),
                 View::Settings => ui::setup::settings(self, ui),
                 v => ui::pages::collection(self, ui, v),
@@ -3946,6 +4011,7 @@ impl eframe::App for App {
         // Le volume est rendu avant que le lecteur ne parte.
         self.duck = None;
         self.feats.save();
+        self.stats.save();
         self.keep();
         self.save_theme();
         self.cfg.save();
@@ -4097,7 +4163,7 @@ mod capture {
                 self.capture.step = n;
             }
             self.capture.frames += 1;
-            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "liquide", "palette", "ranger", "barres", "dispos", "connexion"];
+            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "liquide", "palette", "ranger", "barres", "dispos", "bilan", "connexion"];
             let Some(name) = names.get(self.capture.step) else { return ctx.send_viewport_cmd(egui::ViewportCommand::Close) };
             if self.capture.frames == 1 {
                 match *name {
@@ -4148,6 +4214,7 @@ mod capture {
                         self.go(View::Search);
                     }
                     "pause" => self.now.playing = false,
+                    "bilan" => self.go(View::Recap),
                     "liquide" | "barres" | "dispos" => self.go(View::Home),
                     "ranger" => {
                         self.set_theme(usual(), ctx);
@@ -4170,7 +4237,7 @@ mod capture {
                     }
                 }
             }
-            let len = if *name == "barres" { 420 } else if *name == "dispos" { 640 } else if matches!(*name, "liquide" | "palette" | "ranger") { 200 } else { 70 };
+            let len = if *name == "barres" { 420 } else if *name == "dispos" { 640 } else if matches!(*name, "liquide" | "palette" | "ranger" | "bilan") { 200 } else { 70 };
             if *name == "dispos" {
                 let (f, list) = (self.capture.frames as usize, crate::layout::presets());
                 if let Some((_, l, shown)) = list.get(f / 40) {

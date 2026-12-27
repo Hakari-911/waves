@@ -33,13 +33,17 @@ pub struct Scene {
     pub words: bool,
     /// 0 : la pochette au centre ; 1 : la pochette à gauche, les paroles à droite.
     q: f32,
+    /// 0 : la pochette seule ; 1 : le vinyle sorti à moitié.
+    v: f32,
+    /// Angle du vinyle.
+    spin: f32,
     verse: Verse,
     /// Pochette du lecteur en bas, d'où part l'animation.
     pub from: Rect,
 }
 impl Scene {
     pub fn new() -> Self {
-        Self { open: false, window: false, k: 0.0, was_big: false, normal: None, stretched: false, asked: Instant::now(), moved: Instant::now(), phase: 0.0, quiet: false, strip: Strip::default(), words: true, q: 0.0, verse: Verse::default(), from: Rect::from_min_size(pos2(20.0, 700.0), Vec2::splat(56.0)) }
+        Self { open: false, window: false, k: 0.0, was_big: false, normal: None, stretched: false, asked: Instant::now(), moved: Instant::now(), phase: 0.0, quiet: false, strip: Strip::default(), words: true, q: 0.0, v: 0.0, spin: 0.0, verse: Verse::default(), from: Rect::from_min_size(pos2(20.0, 700.0), Vec2::splat(56.0)) }
     }
     pub fn enter(&mut self) {
         (self.open, self.asked, self.moved) = (true, Instant::now(), Instant::now());
@@ -194,28 +198,86 @@ fn crest(th: &Theme, tint: Color32) -> Color32 {
 fn soft(th: &Theme) -> Color32 {
     mix(th.text_dim.0, th.text.0, 0.45)
 }
+/// Part du vinyle qui dépasse de la pochette, et son diamètre, par rapport à elle.
+const OUT: f32 = 0.42;
+const DISC: f32 = 0.95;
 /// Bord et taille communs : tout suit la taille de l'écran.
 fn unit(all: Rect) -> f32 {
     (all.height() / 900.0).min(all.width() / 1400.0).clamp(0.55, 2.4)
 }
 /// Pochette et textes, centrés ensemble quelle que soit la longueur du titre.
-fn place(all: Rect, u: f32, text: Vec2) -> (Rect, Rect) {
-    let side = (all.height() * 0.5).min(all.width() * 0.36);
-    let gap = 60.0 * u;
-    let (left, y) = (all.center().x - (side + gap + text.x) / 2.0, all.top() + all.height() * 0.42);
+/// `v` : le vinyle prend un peu de place à gauche de la pochette.
+fn place(all: Rect, u: f32, text: Vec2, v: f32) -> (Rect, Rect) {
+    let side = (all.height() * 0.5).min(all.width() * 0.36) * (1.0 - 0.1 * v);
+    let (gap, out) = (60.0 * u, side * OUT * v);
+    let (left, y) = (all.center().x - (out + side + gap + text.x) / 2.0 + out, all.top() + all.height() * 0.42);
     let cover = Rect::from_min_size(pos2(left, y - side / 2.0), Vec2::splat(side));
     (cover, Rect::from_min_size(pos2(cover.right() + gap, y - text.y / 2.0), text))
 }
 /// Avec les paroles : la pochette et ses textes dans une colonne, les paroles dans l'autre.
-fn place_words(all: Rect, u: f32, text: Vec2) -> (Rect, Rect, Rect) {
-    let side = (all.height() * 0.40).min(all.width() * 0.27);
-    let gap = 90.0 * u;
-    let wide = (all.width() * 0.86 - side - gap).min(900.0 * u);
-    let left = all.center().x - (side + gap + wide) / 2.0;
+fn place_words(all: Rect, u: f32, text: Vec2, v: f32) -> (Rect, Rect, Rect) {
+    let side = (all.height() * 0.40).min(all.width() * 0.27) * (1.0 - 0.12 * v);
+    let (gap, out) = (egui::lerp(90.0..=70.0, v) * u, side * OUT * v);
+    let wide = (all.width() * 0.86 - out - side - gap).min(900.0 * u);
+    let left = all.center().x - (out + side + gap + wide) / 2.0 + out;
     let top = all.top() + all.height() * 0.43 - (side + 24.0 * u + text.y) / 2.0;
     let cover = Rect::from_min_size(pos2(left, top), Vec2::splat(side));
     let words = Rect::from_min_max(pos2(cover.right() + gap, all.top() + 40.0 * u), pos2(cover.right() + gap + wide, all.bottom() - 185.0 * u));
     (cover, Rect::from_min_size(pos2(left, cover.bottom() + 24.0 * u), text), words)
+}
+/// Un vinyle dessiné : la rondelle du milieu porte les couleurs de la pochette, jamais son image, que
+/// Spotify demande de ne pas découper. La lumière reste en place, le disque tourne dessous.
+fn disc(ui: &Ui, c: egui::Pos2, r: f32, spin: f32, tones: [Color32; 3], hole: Color32) {
+    let p = ui.painter();
+    let at = |a: f32, r: f32| c + vec2(a.cos(), a.sin()) * r;
+    let arc = |from: f32, to: f32, r: f32, w: f32, color: Color32| {
+        let n = ((to - from) * r / 5.0).ceil().clamp(6.0, 90.0) as usize;
+        p.line((0..=n).map(|k| at(egui::lerp(from..=to, k as f32 / n as f32), r)).collect(), Stroke::new(w, color));
+    };
+    p.circle_filled(c, r, Color32::from_rgb(13, 13, 16));
+    p.circle_stroke(c, r - 0.6, Stroke::new(1.2, Color32::from_white_alpha(34)));
+    // Les sillons, avec un creux plus sombre entre deux morceaux.
+    let (inner, outer) = (r * 0.38, r * 0.965);
+    let step = (r * 0.013).max(2.2);
+    for k in 0..((outer - inner) / step) as usize {
+        let soft = [5, 9, 6, 12][k % 4];
+        p.circle_stroke(c, outer - k as f32 * step, Stroke::new(1.0, Color32::from_white_alpha(soft)));
+    }
+    for x in [0.52, 0.69, 0.83] {
+        p.circle_stroke(c, r * x, Stroke::new((r * 0.009).max(1.5), Color32::from_rgb(6, 6, 8)));
+    }
+    // Des reflets gravés tournent avec lui : c'est ce qui fait voir le mouvement.
+    for (k, x) in [0.47, 0.60, 0.76, 0.90].into_iter().enumerate() {
+        let a = spin + k as f32 * 1.9;
+        arc(a, a + 0.5 + 0.12 * k as f32, r * x, (r * 0.006).max(1.0), Color32::from_white_alpha(26));
+        arc(a + 2.8, a + 3.1, r * x, (r * 0.006).max(1.0), Color32::from_white_alpha(18));
+    }
+    // Deux éclats de lumière face à face, qui ondulent à peine.
+    for side in [0.0, TAU / 2.0] {
+        let mid = -0.85 + side + 0.03 * (spin * 2.0).sin();
+        let mut m = egui::Mesh::default();
+        const N: u32 = 14;
+        for k in 0..=N {
+            let t = k as f32 / N as f32 * 2.0 - 1.0;
+            let a = mid + t * 0.42;
+            let glow = Color32::from_white_alpha((30.0 * (1.0 - t * t).powi(2)) as u8);
+            m.colored_vertex(at(a, inner), glow.gamma_multiply(0.55));
+            m.colored_vertex(at(a, outer), glow);
+        }
+        for k in 0..N * 2 {
+            m.add_triangle(k, k + 1, k + 2);
+        }
+        p.add(m);
+    }
+    // La rondelle : un fond, et deux arcs qui tournent.
+    let label = r * 0.33;
+    p.circle_filled(c, label, tones[0]);
+    let band = label * 0.24;
+    arc(spin, spin + 2.1, label * 0.76, band, tones[1]);
+    arc(spin + 3.3, spin + 4.6, label * 0.76, band, tones[2]);
+    p.circle_stroke(c, label, Stroke::new((r * 0.008).max(1.0), Color32::from_black_alpha(110)));
+    p.circle_stroke(c, label * 0.4, Stroke::new(1.0, Color32::from_black_alpha(70)));
+    p.circle_filled(c, (r * 0.026).max(2.5), hole);
 }
 fn between(e: f32, from: f32, to: f32) -> f32 {
     let t = ((e - from) / (to - from)).clamp(0.0, 1.0);
@@ -227,17 +289,20 @@ fn foam(th: &Theme) -> [f32; 3] {
     if th.dark { [0.20, 0.25, 0.30] } else { [0.12, 0.15, 0.19] }
 }
 /// Trois vagues qui passent lentement en bas ; elles se calment en pause.
-fn sea(ui: &Ui, all: Rect, u: f32, th: &Theme, tones: [Color32; 3], phase: f32, calm: f32) {
+fn sea(ui: &Ui, all: Rect, u: f32, th: &Theme, tones: [Color32; 3], phase: f32, calm: f32, beat: [f32; 3]) {
     // Hauteur, amplitude, longueur, vitesse. La couleur dominante est devant, là où elle se voit le mieux.
     for (i, (base, amp, len, speed)) in [(0.27, 26.0, 1150.0, 0.34), (0.20, 22.0, 860.0, -0.46), (0.13, 18.0, 640.0, 0.62)].into_iter().enumerate() {
-        let amp = amp * u * (0.3 + 0.7 * calm);
+        // La vague de devant suit les graves, celle du milieu les voix, celle du fond les aigus.
+        let hit = beat[2 - i] * calm;
+        let amp = amp * u * (0.3 + 0.7 * calm) * (1.0 + 1.1 * hit);
+        let lift = 26.0 * u * hit;
         let (color, alpha) = (tones[2 - i], foam(th)[i]);
         let steps = 140;
         let top: Vec<_> = (0..=steps)
             .map(|k| {
                 let x = egui::lerp(all.left()..=all.right(), k as f32 / steps as f32);
                 let a = (x - all.left()) / (len * u) * TAU + i as f32 * 1.9;
-                pos2(x, all.bottom() - all.height() * base + ((a + phase * speed).sin() + 0.35 * (a * 1.7 - phase * speed * 0.7).sin()) * amp)
+                pos2(x, all.bottom() - all.height() * base - lift + ((a + phase * speed).sin() + 0.35 * (a * 1.7 - phase * speed * 0.7).sin()) * amp)
             })
             .collect();
         let (hi, lo) = (color.gamma_multiply(alpha), color.gamma_multiply(alpha * 0.25));
@@ -268,7 +333,7 @@ pub fn show(app: &mut App, root: &mut Ui) {
         app.acts.push(Action::Full(false));
     }
     // Sur les paroles, la molette les fait défiler ; ailleurs, elle règle le volume.
-    let column = place_words(all, u, Vec2::ZERO).2;
+    let column = place_words(all, u, Vec2::ZERO, passage::ease(app.scene.v)).2;
     if app.scene.q > 0.5 && ui.rect_contains_pointer(column) {
         app.scene.verse.pull(ctx.input(|i| i.smooth_scroll_delta().y));
     } else {
@@ -301,6 +366,7 @@ pub fn show(app: &mut App, root: &mut Ui) {
     let tones = [slow(1, crest(&th, tints[0])), slow(2, crest(&th, tints[1])), slow(3, crest(&th, tints[2]))];
     let veil = between(e, 0.0, 0.7);
     let calm = ctx.animate_bool_with_time(ui.scope_id().with("calme"), playing, 1.2 * th.animation);
+    let beat = if app.cfg.beat { app.levels.get() } else { [0.0; 3] };
     ui.scope(|ui| {
         ui.set_opacity(veil);
         let mut m = egui::Mesh::default();
@@ -310,10 +376,13 @@ pub fn show(app: &mut App, root: &mut Ui) {
         m.add_triangle(0, 1, 2);
         m.add_triangle(0, 2, 3);
         ui.painter().add(m);
-        sea(ui, all, u, &th, tones, app.scene.phase, calm);
+        sea(ui, all, u, &th, tones, app.scene.phase, calm, beat);
     });
     if calm > 0.0 && th.animation > 0.0 {
-        app.scene.phase += ctx.input(|i| i.stable_dt).min(0.05) * calm;
+        let dt = ctx.input(|i| i.stable_dt).min(0.05) * calm;
+        app.scene.phase += dt * (1.0 + 0.9 * beat[1]);
+        // Un tour en six secondes, plus calme qu'un vrai ; en pause, il ralentit et s'arrête avec les vagues.
+        app.scene.spin = (app.scene.spin + dt * TAU / 6.0) % TAU;
         ctx.request_repaint_after_secs(if app.scene.quiet { 1.0 / 30.0 } else { 1.0 / 60.0 });
     }
 
@@ -345,6 +414,10 @@ pub fn show(app: &mut App, root: &mut Ui) {
     };
     app.scene.verse.split = split;
     app.scene.q = if e < 0.05 { f32::from(split) } else { ctx.animate_bool_with_time(ui.scope_id().with("paroles"), split, 0.6 * th.animation) };
+    app.seek_words();
+    // Le vinyle sort de derrière la pochette une fois qu'elle est en place.
+    let out = app.cfg.vinyl && track.is_some();
+    app.scene.v = if e < 0.05 || app.scene.quiet && app.scene.v == 0.0 { f32::from(out && app.scene.quiet) } else { ctx.animate_bool_with_time(ui.scope_id().with("vinyle"), out && e > 0.75, 0.8 * th.animation) };
     for s in &strip.slides {
         slide(app, &mut ui, &th, s, (s.n as f32 - strip.at, s.n == strip.n), all, u, e);
         let q = between(app.scene.q, 0.74, 1.0) * between(e, 0.55, 1.0);
@@ -385,7 +458,7 @@ fn slide(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, current): (f32, 
     // Titre, artiste, album : mesurés d'abord, pour centrer l'ensemble. À gauche des paroles, ils sont plus petits.
     let q = app.scene.q;
     let column = q > 0.5;
-    let wide = if column { place_words(all, u, Vec2::ZERO).0.width() } else { (all.width() * 0.44).min(820.0 * u) };
+    let wide = if column { place_words(all, u, Vec2::ZERO, f32::from(app.cfg.vinyl)).0.width() } else { (all.width() * 0.44).min(820.0 * u) };
     let k = if column { 0.62 } else { 1.0 };
     let name = track.as_ref().map_or("Rien en lecture", |t| t.name.as_str());
     let head = |size: f32| {
@@ -400,14 +473,23 @@ fn slide(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, current): (f32, 
     let width = |t: &str, f: &FontId| ui.painter().layout_no_wrap(t.into(), f.clone(), th.text.0).size().x.min(wide);
     let (h_who, h_album) = if column { (30.0 * u, 25.0 * u) } else { (40.0 * u, 30.0 * u) };
     let size = vec2(title.size().x.max(width(&who, &f_who)).max(width(&album, &f_album)).ceil() + 1.0, title.size().y + 10.0 * u + h_who + h_album);
-    let (img, text) = place(all, u, size);
-    let (img_words, text_words, _) = place_words(all, u, size);
+    let v = if track.is_some() { passage::ease(app.scene.v) } else { 0.0 };
+    let (img, text) = place(all, u, size, v);
+    let (img_words, text_words, _) = place_words(all, u, size, v);
     // La pochette glisse d'une place à l'autre ; les textes, qui changent de taille, s'effacent en route.
     let (img, text) = (passage::card(img, img_words, passage::ease(q)), if column { text_words } else { text });
 
     // La pochette voyage depuis le lecteur en bas. Jamais rien dessus : Spotify le demande.
     let img = passage::card(app.scene.from, img, e).translate(shift);
     let rad = CornerRadius::same(8);
+    if let (true, Some(t)) = (v > 0.0, track) {
+        // Derrière la pochette : elle reste entière, sans rien dessus.
+        let tints = t.cover.large.as_deref().and_then(|u| app.images.tints(u)).unwrap_or([th.primary.0, th.secondary.0, th.tertiary.0]);
+        let r = img.width() * DISC / 2.0;
+        let c = pos2(egui::lerp(img.center().x..=img.left() - img.width() * OUT + r, v), img.center().y);
+        ui.painter().add(egui::Shadow { offset: [0, (10.0 * u) as i8], blur: (34.0 * u).min(90.0) as u8, spread: 0, color: Color32::from_black_alpha((if th.dark { 110.0 } else { 60.0 } * v) as u8) }.as_shape(Rect::from_center_size(c, Vec2::splat(r * 2.0)), CornerRadius::same(255)));
+        disc(&ui, c, r, app.scene.spin, tints.map(|c| crest(th, c)), backdrop(th, tints[0]).0);
+    }
     ui.painter().add(egui::Shadow { offset: [0, (14.0 * u) as i8], blur: (46.0 * u).min(120.0) as u8, spread: 0, color: Color32::from_black_alpha((if th.dark { 120.0 } else { 70.0 } * e) as u8) }.as_shape(img, rad));
     if let Some(t) = track {
         // En attendant l'image, la petite déjà vue ailleurs vaut mieux qu'un carré vide.
@@ -492,6 +574,11 @@ fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool
         Some(Found::Plain(l)) => (l.iter().map(|t| Line { at: 0, text: t.clone() }).collect(), false),
         _ => return,
     };
+    // La traduction de chaque ligne, en plus petit dessous.
+    let told = match app.translated.as_ref().and_then(|t| t.get(&uri, &app.cfg.translate_to)) {
+        Some(crate::translate::Told::Lines(t)) if t.len() == lines.len() => t.clone(),
+        _ => vec![],
+    };
     let slide = vec2(d * ctx.viewport_rect().width(), 0.0);
     let r = r.translate(slide);
     let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("paroles", s.n)).max_rect(r));
@@ -504,19 +591,26 @@ fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool
 
     let font = FontId::new((if timed { 31.0 } else { 23.0 } * u).round(), semi());
     let (gap, small) = (if timed { 20.0 } else { 7.0 } * u, 34.0 * u);
+    let below = FontId::proportional((if timed { 20.0 } else { 16.5 } * u).round());
     let mut y = 0.0;
     let rows: Vec<_> = lines
         .iter()
-        .map(|l| {
+        .enumerate()
+        .map(|(i, l)| {
             let g = (!l.text.is_empty()).then(|| {
                 let mut job = egui::text::LayoutJob::simple(l.text.clone(), font.clone(), Color32::PLACEHOLDER, r.width());
                 job.wrap.max_rows = 4;
                 ui.painter().layout_job(job)
             });
-            let h = g.as_ref().map_or(small, |g| g.size().y);
+            let t = told.get(i).filter(|t| !t.is_empty()).map(|t| {
+                let mut job = egui::text::LayoutJob::simple(t.clone(), below.clone(), Color32::PLACEHOLDER, r.width());
+                job.wrap.max_rows = 3;
+                ui.painter().layout_job(job)
+            });
+            let h = g.as_ref().map_or(small, |g| g.size().y) + t.as_ref().map_or(0.0, |t| t.size().y + 3.0 * u);
             let top = y;
             y += h + gap;
-            (top, h, g)
+            (top, h, g, t)
         })
         .collect();
     let long = (y - gap).max(0.0);
@@ -552,7 +646,7 @@ fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool
 
     let mut go = None;
     let edge = r.height() * 0.16;
-    for (i, (top, h, g)) in rows.iter().enumerate() {
+    for (i, (top, h, g, t)) in rows.iter().enumerate() {
         let row = Rect::from_min_size(pos2(r.left(), r.top() + top - at), vec2(r.width(), *h));
         if row.bottom() < r.top() || row.top() > r.bottom() {
             continue;
@@ -576,6 +670,9 @@ fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool
         match g {
             Some(g) => {
                 ui.painter().galley_with_override_text_color(row.min, g.clone(), color);
+                if let Some(t) = t {
+                    ui.painter().galley_with_override_text_color(pos2(row.left(), row.bottom() - t.size().y), t.clone(), mix(soft(th), color, 0.35));
+                }
             }
             // La musique seule : trois points se remplissent jusqu'à la ligne suivante.
             None if timed => {
@@ -601,6 +698,8 @@ fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool
 fn commands(app: &mut App, ui: &mut Ui, all: Rect, u: f32, th: &Theme) {
     let y = all.bottom() - 74.0 * u;
     let (edge, side) = (44.0 * u, all.width() * 0.27);
+    // Les commandes du milieu font 306 de large : les options prennent ce qui reste à droite.
+    let far = all.width() / 2.0 - 153.0 * u - edge - 12.0 * u;
     let child = |ui: &mut Ui, id: &str, r: Rect, l: egui::Layout| ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(r).layout(l));
     let (small, big, gap) = (46.0 * u, 66.0 * u, 14.0 * u);
     let mut th = th.clone();
@@ -609,17 +708,30 @@ fn commands(app: &mut App, ui: &mut Ui, all: Rect, u: f32, th: &Theme) {
     c.spacing_mut().item_spacing.x = gap;
     player::transport(app, &mut c, &th, small, big);
 
-    let mut c = child(ui, "options", Rect::from_min_max(pos2(all.right() - edge - side, y - big / 2.0), pos2(all.right() - edge, y + big / 2.0)), egui::Layout::right_to_left(egui::Align::Center));
-    c.spacing_mut().item_spacing.x = 8.0 * u;
-    if icon_btn(&mut c, &th, icon::CORNERS_IN, 42.0 * u, false, "Quitter le plein écran (Échap)").clicked() {
+    let mut c = child(ui, "options", Rect::from_min_max(pos2(all.right() - edge - far, y - big / 2.0), pos2(all.right() - edge, y + big / 2.0)), egui::Layout::right_to_left(egui::Align::Center));
+    c.spacing_mut().item_spacing.x = 7.0 * u;
+    let size = 41.0 * u;
+    if icon_btn(&mut c, &th, icon::CORNERS_IN, size, false, "Quitter le plein écran (Échap)").clicked() {
         app.acts.push(Action::Full(false));
     }
-    player::volume(app, &mut c, &th, 42.0 * u, 120.0 * u);
+    player::volume(app, &mut c, &th, size, 110.0 * u);
     if let Some(t) = app.now.track.clone() {
-        player::heart(app, &mut c, &th, 42.0 * u, t);
+        player::heart(app, &mut c, &th, size, t);
     }
-    if app.wants_lyrics() && icon_btn(&mut c, &th, icon::MICROPHONE_STAGE, 42.0 * u, app.scene.words, if app.scene.words { "Cacher les paroles" } else { "Montrer les paroles" }).clicked() {
+    if app.wants_lyrics() && icon_btn(&mut c, &th, icon::MICROPHONE_STAGE, size, app.scene.words, if app.scene.words { "Cacher les paroles" } else { "Montrer les paroles" }).clicked() {
         app.scene.words = !app.scene.words;
+    }
+    if app.wants_lyrics() && app.scene.words && icon_btn(&mut c, &th, icon::TRANSLATE, size, app.cfg.translate, if app.cfg.translate { "Cacher la traduction" } else { "Traduire les paroles" }).clicked() {
+        app.cfg.translate = !app.cfg.translate;
+        app.acts.push(Action::SaveConfig);
+    }
+    if icon_btn(&mut c, &th, icon::WAVEFORM, size, app.cfg.beat, if app.cfg.beat { "Les vagues ne suivent plus la musique" } else { "Les vagues suivent la musique" }).clicked() {
+        app.cfg.beat = !app.cfg.beat;
+        app.acts.push(Action::SaveConfig);
+    }
+    if icon_btn(&mut c, &th, icon::VINYL_RECORD, size, app.cfg.vinyl, if app.cfg.vinyl { "Ranger le vinyle" } else { "Sortir le vinyle" }).clicked() {
+        app.cfg.vinyl = !app.cfg.vinyl;
+        app.acts.push(Action::SaveConfig);
     }
 
     // La suite, sauf si le même titre se répète.
@@ -722,13 +834,17 @@ mod tests {
         for (w, h) in [(1280.0, 720.0), (1920.0, 1080.0), (3440.0, 1440.0), (1080.0, 1920.0), (2560.0, 1600.0)] {
             let all = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
             let u = unit(all);
-            let (img, text) = place(all, u, vec2((w * 0.44).min(820.0 * u), 220.0 * u));
+            for v in [0.0, 1.0] {
+            let (img, text) = place(all, u, vec2((w * 0.44).min(820.0 * u), 220.0 * u), v);
+            assert!(img.left() - img.width() * OUT * v > all.left() + 8.0, "{w}x{h} : le vinyle sort de l'écran");
             assert!(all.contains_rect(img) && all.contains_rect(text) && !img.intersects(text), "{w}x{h}");
             assert!(img.bottom() < h - 148.0 * u, "{w}x{h} : la pochette touche la vague");
-            let side = place_words(all, u, Vec2::ZERO).0.width();
-            let (img, text, words) = place_words(all, u, vec2(side, 150.0 * u));
+            let side = place_words(all, u, Vec2::ZERO, v).0.width();
+            let (img, text, words) = place_words(all, u, vec2(side, 150.0 * u), v);
+            assert!(img.left() - img.width() * OUT * v > all.left() + 8.0, "{w}x{h} : le vinyle sort de l'écran avec les paroles");
             assert!(all.contains_rect(img) && all.contains_rect(text) && all.contains_rect(words), "{w}x{h} avec paroles");
             assert!(!words.intersects(img) && !words.intersects(text) && text.top() > img.bottom() && text.bottom() < h - 160.0 * u && words.width() > 300.0 * u, "{w}x{h} avec paroles");
+            }
         }
     }
 }

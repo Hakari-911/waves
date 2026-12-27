@@ -131,6 +131,15 @@ pub struct Config {
     pub updates: bool,
     /// Paroles en plein écran, dans la version qui les a.
     pub lyrics: bool,
+    /// Traduction sous chaque ligne, et dans quelle langue.
+    pub translate: bool,
+    pub translate_to: String,
+    /// Les vagues suivent le son. Contraire aux règles de Spotify : coupé au départ.
+    pub beat: bool,
+    /// Un vinyle qui tourne à côté de la pochette, en plein écran.
+    pub vinyl: bool,
+    /// Compte les écoutes pour le bilan.
+    pub stats: bool,
     /// Annonce les succès ; compte l'écoute pour les rangs.
     pub feats: bool,
     pub feats_listen: bool,
@@ -181,6 +190,11 @@ impl Default for Config {
             tuck: true,
             updates: true,
             lyrics: false,
+            translate: false,
+            translate_to: "fr".into(),
+            beat: false,
+            vinyl: true,
+            stats: true,
             feats: true,
             feats_listen: true,
             discord: false,

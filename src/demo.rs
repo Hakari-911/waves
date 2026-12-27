@@ -128,3 +128,9 @@ pub fn lyrics(t: &Track) -> crate::lyrics::Found {
         }
     }
 }
+/// Traduction inventée des paroles inventées.
+pub fn translate(lines: &[String]) -> crate::translate::Told {
+    const WORDS: [&str; 6] = ["The town puts out its last windows", "We keep walking along the quay", "The wind already knows our letters", "And the sea keeps what we never say", "Stay a while, the night is clear", "The waves go all the way around us"];
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::translate::Told::Lines(lines.iter().map(|l| if l.is_empty() { String::new() } else { WORDS[hash(l) as usize % WORDS.len()].into() }).collect())
+}

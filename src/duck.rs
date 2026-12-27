@@ -149,6 +149,33 @@ pub fn others_play() -> bool {
     false
 }
 
+/// Le processus dont sort la musique, s'il a un canal de son ouvert. COM doit être ouvert dans ce fil.
+#[cfg(windows)]
+pub fn player_pid() -> Option<u32> {
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::System::Com::*;
+    use windows::core::Interface;
+    let players = names("WAVES_LECTEUR", &PLAYERS);
+    let mut found: Option<(bool, u32)> = None;
+    // SAFETY : les interfaces de Windows sont créées, utilisées et rendues dans ce seul fil.
+    unsafe {
+        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let all = devices.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE).ok()?;
+        for d in (0..all.GetCount().ok()?).filter_map(|i| all.Item(i).ok()) {
+            let Ok(list) = d.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None).and_then(|m| m.GetSessionEnumerator()) else { continue };
+            for s in (0..list.GetCount().unwrap_or(0)).filter_map(|i| list.GetSession(i).ok()) {
+                let pid = s.cast::<IAudioSessionControl2>().and_then(|c| c.GetProcessId()).unwrap_or(0);
+                let live = s.GetState().is_ok_and(|s| s == AudioSessionStateActive);
+                // Celui qui joue passe avant celui qui attend.
+                if pid != 0 && found.is_none_or(|f| live && !f.0) && players.contains(&crate::player_app::exe_of(pid)) {
+                    found = Some((live, pid));
+                }
+            }
+        }
+    }
+    found.map(|f| f.1)
+}
+
 #[cfg(windows)]
 fn run(active: &AtomicBool, low: &AtomicU8, stop: &AtomicBool) {
     use std::collections::HashMap;

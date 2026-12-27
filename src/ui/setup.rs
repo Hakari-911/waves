@@ -197,7 +197,7 @@ pub const PAGES: [(SetPage, &str, &str, &str); 12] = [
     (SetPage::Window, icon::APP_WINDOW, "Fenêtre", "Démarrer, réduire, fermer, et taille de l'interface."),
     (SetPage::Layout, icon::LAYOUT, "Disposition", "La place de chaque bloc, et l'ordre de ce qu'ils contiennent."),
     (SetPage::Capsule, icon::PILL, "Capsule", "Sa couleur, sa taille et ce qu'elle montre."),
-    (SetPage::Full, icon::CORNERS_OUT, "Plein écran", "Paroles et écran de veille."),
+    (SetPage::Full, icon::CORNERS_OUT, "Plein écran", "Vinyle, vagues, paroles et écran de veille."),
     (SetPage::Games, icon::GAME_CONTROLLER, "Jeux", "Une playlist par jeu, et la capsule pendant une partie."),
     (SetPage::Discord, icon::DISCORD_LOGO, "Discord", "Les voix, et ce que tes amis voient."),
     (SetPage::Video, icon::FILM_STRIP, "Vidéos", "Retrouver la musique d'une vidéo."),
@@ -528,6 +528,41 @@ fn capsule(app: &mut App, ui: &mut Ui, th: &Theme) {
     }
 }
 fn full(app: &mut App, ui: &mut Ui, th: &Theme) {
+    dim(ui, th, "Le vinyle, les vagues en rythme et les paroles ont aussi leur bouton en bas du plein écran.");
+    section(ui, "Vinyle");
+    if toggle(ui, th, &mut app.cfg.vinyl, "Un disque qui tourne à côté de la pochette") {
+        app.acts.push(Action::SaveConfig);
+    }
+    dim(ui, th, "Il porte les couleurs de la pochette, tourne avec la musique et ralentit en pause.");
+    if crate::lyrics::BUILT {
+        section(ui, "Paroles");
+        if toggle(ui, th, &mut app.cfg.lyrics, "Montrer les paroles en plein écran") {
+            app.acts.push(Action::SaveConfig);
+        }
+        dim(ui, th, "Spotify interdit aux apps d'ajouter les paroles d'un autre service, et peut couper ton Client ID.");
+        if app.cfg.lyrics {
+            if toggle(ui, th, &mut app.cfg.translate, "Traduire chaque ligne") {
+                app.acts.push(Action::SaveConfig);
+            }
+            if app.cfg.translate {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("En");
+                    let mut to = crate::translate::lang(&app.cfg.translate_to);
+                    if segmented(ui, th, &mut to, &crate::translate::LANGS) {
+                        app.cfg.translate_to = to.into();
+                        app.acts.push(Action::SaveConfig);
+                    }
+                });
+                dim(ui, th, "Le texte des paroles est envoyé à Google Traduction, sans compte. Ce n'est pas un accès officiel : il peut cesser de marcher.");
+            }
+        }
+        dim(ui, th, "Elles viennent de LRCLIB, une base ouverte. Elle reçoit le titre, l'artiste, l'album et la durée de ce que tu écoutes en plein écran, jamais ton compte.");
+    }
+    section(ui, "Vagues");
+    if toggle(ui, th, &mut app.cfg.beat, "Faire bouger les vagues avec la musique") {
+        app.acts.push(Action::SaveConfig);
+    }
+    dim(ui, th, "Les graves soulèvent la vague de devant, les voix celle du milieu, les aigus celle du fond. Seulement quand la musique sort de ce PC. Le son n'est ni gardé ni envoyé, mais Spotify interdit aux apps de l'analyser, et peut couper ton Client ID.");
     section(ui, "Écran de veille");
     let mut on = app.cfg.veille > 0;
     if toggle(ui, th, &mut on, "Ouvrir la vue plein écran quand je ne touche plus au PC") {
@@ -557,14 +592,6 @@ fn full(app: &mut App, ui: &mut Ui, th: &Theme) {
         }
     }
     dim(ui, th, "Seulement quand la musique joue, jamais pendant un plein écran ou quand un autre programme fait du son. Un geste la referme. Si Windows éteint l'écran plus tôt, tu ne la verras pas.");
-    if crate::lyrics::BUILT {
-        section(ui, "Paroles");
-        if toggle(ui, th, &mut app.cfg.lyrics, "Montrer les paroles en plein écran") {
-            app.acts.push(Action::SaveConfig);
-        }
-        dim(ui, th, "Spotify interdit aux apps d'ajouter les paroles d'un autre service, et peut couper ton Client ID.");
-        dim(ui, th, "Elles viennent de LRCLIB, une base ouverte. Elle reçoit le titre, l'artiste, l'album et la durée de ce que tu écoutes en plein écran, jamais ton compte.");
-    }
 }
 fn games(app: &mut App, ui: &mut Ui, th: &Theme) {
     if toggle(ui, th, &mut app.cfg.play_games, "Lancer la playlist d'un jeu quand je l'ouvre") {

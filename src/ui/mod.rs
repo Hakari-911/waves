@@ -11,6 +11,7 @@ pub mod mini;
 pub mod pages;
 pub mod passage;
 pub mod player;
+pub mod recap;
 pub mod scene;
 pub mod setup;
 pub mod themes;

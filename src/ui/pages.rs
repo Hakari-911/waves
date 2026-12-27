@@ -114,6 +114,7 @@ pub fn rail_item(i: Icon) -> (&'static str, &'static str, View) {
         Icon::Liked => (icon::HEART, "Titres likés", View::Liked),
         Icon::Albums => (icon::VINYL_RECORD, "Albums enregistrés", View::Albums),
         Icon::Queue => (icon::QUEUE, "File d'attente", View::Queue),
+        Icon::Recap => (icon::CHART_BAR, "Bilan", View::Recap),
         Icon::Video => (icon::FILM_STRIP, "Musiques d'une vidéo", View::Video),
         Icon::Gap => (icon::ARROWS_OUT_LINE_HORIZONTAL, "Espace", View::Home),
         Icon::Themes => (icon::PALETTE, "Thèmes", View::Themes),
@@ -438,7 +439,7 @@ pub fn count(n: u32, what: &str) -> String {
     format!("{n} {what}{}", if n > 1 { "s" } else { "" })
 }
 
-fn grid<T>(ui: &mut Ui, cx: &mut Cx, items: &[T], tile_of: impl Fn(&T) -> (Tile, View, Option<String>)) {
+pub fn grid<T>(ui: &mut Ui, cx: &mut Cx, items: &[T], tile_of: impl Fn(&T) -> (Tile, View, Option<String>)) {
     let w = ui.available_width() - 8.0;
     let n = ((w + 12.0) / 172.0).floor().max(1.0);
     let size = ((w + 12.0) / n - 12.0).min(200.0);
@@ -461,19 +462,19 @@ fn grid<T>(ui: &mut Ui, cx: &mut Cx, items: &[T], tile_of: impl Fn(&T) -> (Tile,
 fn album_tile(a: &Album) -> (Tile<'_>, View, Option<String>) {
     (Tile { title: &a.name, sub: a.artists.first().map_or("", |x| &x.name), cover: a.cover.large.as_deref(), round: false, ic: icon::VINYL_RECORD }, View::Album(a.id.clone()), Some(a.uri.clone()))
 }
-fn artist_tile(a: &Artist) -> (Tile<'_>, View, Option<String>) {
+pub fn artist_tile(a: &Artist) -> (Tile<'_>, View, Option<String>) {
     (Tile { title: &a.name, sub: "Artiste", cover: a.cover.large.as_deref(), round: true, ic: icon::USER }, View::Artist(a.id.clone()), Some(a.uri.clone()))
 }
 fn playlist_tile(p: &Playlist) -> (Tile<'_>, View, Option<String>) {
     (Tile { title: &p.name, sub: &p.owner.name, cover: p.cover.large.as_deref(), round: false, ic: icon::PLAYLIST }, View::Playlist(p.id.clone()), Some(p.uri.clone()))
 }
-fn scroll(ui: &mut Ui, id: &str, f: impl FnOnce(&mut Ui)) {
+pub fn scroll(ui: &mut Ui, id: &str, f: impl FnOnce(&mut Ui)) {
     egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show(ui, |ui| {
         f(ui);
         ui.add_space(20.0);
     });
 }
-fn credit(ui: &mut Ui, th: &Theme) {
+pub fn credit(ui: &mut Ui, th: &Theme) {
     ui.add_space(14.0);
     ui.label(egui::RichText::new("Musique, pochettes et informations fournies par Spotify.").size(12.0).color(th.text_dim.0));
 }
