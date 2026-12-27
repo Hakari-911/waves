@@ -14,6 +14,8 @@ pub struct Opts<'a> {
     /// Playlist dont l'utilisateur peut retirer des morceaux.
     pub editable: Option<&'a str>,
     pub sortable: bool,
+    /// On peut changer les places : ordre d'origine, sans filtre, tout est chargé.
+    pub movable: bool,
 }
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Sort {
@@ -102,6 +104,8 @@ pub fn list(ui: &mut Ui, cx: &mut Cx, id: &str, tracks: &[Track], st: &mut ListS
     if before != (st.sort, st.reverse) {
         fx::start(ui.ctx(), fx::key("tri"), 0);
     }
+    let mut o = o;
+    o.movable &= o.editable.is_some() && st.sort == Sort::Order && !st.reverse && st.filter.trim().is_empty();
     let idx = arrange(tracks, st);
     if idx.is_empty() && !st.filter.trim().is_empty() {
         ui.add_space(20.0);
@@ -112,19 +116,77 @@ pub fn list(ui: &mut Ui, cx: &mut Cx, id: &str, tracks: &[Track], st: &mut ListS
     // Un nouveau tri apparaît en fondu, au lieu de sauter.
     ui.multiply_opacity(fx::progress(ui.ctx(), fx::key("tri"), 0.28).map_or(1.0, |(k, _)| fx::out(k)));
     egui::ScrollArea::vertical().id_salt(id).auto_shrink(false).show_rows(ui, cx.th.row_height, idx.len(), |ui, range| {
+        let (key, h) = (egui::Id::unique(("rang", id)), cx.th.row_height);
+        let top = ui.max_rect().top() - range.start as f32 * h;
+        let place = |n: usize| Rect::from_min_size(pos2(ui.max_rect().left(), top + n as f32 * h), vec2(ui.available_width(), h));
+        if wanted(ui, key, cx, tracks, &idx, range.start) {
+            if let Some(n) = ui.data(|d| d.get_temp::<usize>(key)) {
+                ui.scroll_to_rect(place(n).expand2(vec2(0.0, h * 0.6)), None);
+            }
+        }
         for n in range {
-            row(ui, cx, tracks, &idx, n, &o);
+            row(ui, cx, tracks, &idx, n, &o, key);
+        }
+        if o.editable.is_some() {
+            carry(ui, cx, idx.len(), top, &o, key);
         }
     });
+}
+/// Prépare la ligne à choisir au clavier : la suivante demandée, ou la première si aucune ne l'est encore.
+fn wanted(ui: &Ui, key: egui::Id, cx: &Cx, tracks: &[Track], idx: &[usize], first: usize) -> bool {
+    if wished(ui.ctx(), "fleche") {
+        let now = cx.now.track.as_ref().and_then(|t| idx.iter().position(|&i| tracks[i].uri == t.uri));
+        ui.data_mut(|d| d.insert_temp(key, now.unwrap_or(first)));
+    }
+    ui.data(|d| d.get_temp::<usize>(key)).is_some()
+}
+/// Titre tenu au-dessus de sa propre playlist : montre où il irait, et le pose quand on le lâche.
+fn carry(ui: &mut Ui, cx: &mut Cx, len: usize, top: f32, o: &Opts, key: egui::Id) {
+    let (ctx, clip, h) = (ui.ctx().clone(), ui.clip_rect(), cx.th.row_height);
+    let from: Option<(egui::Id, usize)> = ctx.data(|d| d.get_temp(rank_id()));
+    let (Some((list, from)), true) = (from, egui::DragAndDrop::has_payload_of_type::<Dragged>(&ctx)) else { return };
+    let Some(at) = ctx.pointer_interact_pos().filter(|p| list == key && clip.contains(*p)) else { return };
+    if !o.movable {
+        ctx.data_mut(|d| d.insert_temp(hint_id(), "Enlève le tri et le filtre pour le déplacer".to_owned()));
+        return;
+    }
+    let push = if at.y < clip.top() + 40.0 { 8.0 } else if at.y > clip.bottom() - 40.0 { -8.0 } else { 0.0 };
+    if push != 0.0 {
+        ui.scroll_with_delta(vec2(0.0, push));
+        ctx.request_repaint();
+    }
+    let gap = (((at.y - top) / h).round().max(0.0) as usize).min(len);
+    let to = if gap > from { gap - 1 } else { gap };
+    ctx.data_mut(|d| d.insert_temp(hint_id(), if to == from { "Reste à sa place".to_owned() } else { format!("Déplacer en {}", to + 1) }));
+    let y = top + fx::glide(&ctx, key.with("trait"), gap as f32 * h, 28.0);
+    let (left, right) = (ui.max_rect().left() + 6.0, ui.max_rect().right() - 12.0);
+    ui.painter().hline(left..=right, y, Stroke::new(3.0, cx.th.primary.0));
+    ui.painter().circle_filled(pos2(left, y), 5.0, cx.th.primary.0);
+    if ctx.input(|i| i.pointer.any_released()) {
+        egui::DragAndDrop::take_payload::<Dragged>(&ctx);
+        ctx.data_mut(|d| d.insert_temp(arrival_id(), Some(pos2(left + 40.0, top + to as f32 * h))));
+        if let (true, Some(p)) = (to != from, o.editable) {
+            cx.act(Action::MoveTrack { playlist: p.into(), from, to });
+        }
+    }
+}
+fn rank_id() -> egui::Id {
+    egui::Id::unique("titre-rang")
+}
+/// Une ligne est choisie au clavier depuis un instant : Espace garde alors son rôle de lecture.
+pub fn holds_keys(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(rank_id().with("clavier"))).is_some_and(|p| ctx.cumulative_pass_nr() - p <= 2)
 }
 /// Quelques lignes sans défilement propre (accueil, recherche, artiste).
 pub fn plain(ui: &mut Ui, cx: &mut Cx, tracks: &[Track], max: usize) {
     let idx: Vec<usize> = (0..tracks.len()).collect();
-    let o = Opts { from: From::Loose, show_album: true, show_date: false, editable: None, sortable: false };
+    let o = Opts { from: From::Loose, show_album: true, show_date: false, editable: None, sortable: false, movable: false };
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        for n in 0..tracks.len().min(max) {
-            row(ui, cx, tracks, &idx, n, &o);
+        let (key, shown) = (ui.scope_id().with("rang"), &idx[..tracks.len().min(max)]);
+        wanted(ui, key, cx, tracks, shown, 0);
+        for n in 0..shown.len() {
+            row(ui, cx, tracks, &idx, n, &o, key);
         }
     });
 }
@@ -141,7 +203,8 @@ fn play(cx: &mut Cx, tracks: &[Track], idx: &[usize], n: usize, o: &Opts) {
     }
 }
 
-fn row(ui: &mut Ui, cx: &mut Cx, tracks: &[Track], idx: &[usize], n: usize, o: &Opts) {
+#[allow(clippy::too_many_arguments)]
+fn row(ui: &mut Ui, cx: &mut Cx, tracks: &[Track], idx: &[usize], n: usize, o: &Opts, key: egui::Id) {
     let t = &tracks[idx[n]];
     let th = cx.th;
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), th.row_height), Sense::click_and_drag());
@@ -149,9 +212,17 @@ fn row(ui: &mut Ui, cx: &mut Cx, tracks: &[Track], idx: &[usize], n: usize, o: &
         return;
     }
     draggable(&r, t);
+    if r.drag_started() {
+        ui.data_mut(|d| d.insert_temp(rank_id(), (key, n)));
+    }
     // Après un retrait, les lignes du dessous remontent en douceur.
     let up = if o.editable.is_some() { fx::progress(ui.ctx(), fx::key("retrait"), 0.3).filter(|(_, from)| n >= *from as usize).map_or(0.0, |(k, _)| 1.0 - fx::out(k)) } else { 0.0 };
-    let rect = rect.translate(vec2(0.0, up * th.row_height));
+    // Après un déplacement, les lignes qui ont fait place glissent vers la leur.
+    let slide = if o.movable { fx::progress(ui.ctx(), fx::key("deplace"), 0.3).map_or(0.0, |(k, code)| {
+        let (from, to, left) = ((code >> 16) as usize, (code & 0xffff) as usize, 1.0 - fx::out(k));
+        if from < to && (from..to).contains(&n) { left } else if to < from && (to + 1..=from).contains(&n) { -left } else { 0.0 }
+    }) } else { 0.0 };
+    let rect = rect.translate(vec2(0.0, (up + slide) * th.row_height));
     let current = cx.now.track.as_ref().is_some_and(|x| x.uri == t.uri);
     // `rect_contains_pointer` reste vrai au-dessus des liens de la ligne.
     let over = ui.rect_contains_pointer(rect);
@@ -221,11 +292,52 @@ fn row(ui: &mut Ui, cx: &mut Cx, tracks: &[Track], idx: &[usize], n: usize, o: &
     let m = ui.interact(b, r.id.with("menu"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
     ui.painter().text(b.center(), Align2::CENTER_CENTER, icon::DOTS_THREE, FontId::proportional(20.0), mix(th.text_dim.0, th.text.0, hover_t(ui, &m)).gamma_multiply(h));
     label_for(&m, "Plus d'options");
-    egui::Popup::menu(&m).show(|ui| menu(ui, cx, t, o.editable));
-    r.context_menu(|ui| menu(ui, cx, t, o.editable));
+    let place = o.movable.then_some((n, idx.len()));
+    egui::Popup::menu(&m).show(|ui| menu(ui, cx, t, o.editable, place));
+    r.context_menu(|ui| menu(ui, cx, t, o.editable, place));
+    let mut enter = false;
+    if ui.data(|d| d.get_temp::<usize>(key)) == Some(n) {
+        ui.data_mut(|d| d.remove_temp::<usize>(key));
+        r.request_focus();
+        r.scroll_to_me(None);
+    }
+    if r.has_focus() {
+        use egui::{Key, Modifiers};
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.data_mut(|d| d.insert_temp(rank_id().with("clavier"), pass));
+        // Les flèches restent à la liste, au lieu de sauter vers le bouton le plus proche.
+        ui.memory_mut(|m| m.set_focus_lock_filter(r.id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
+        focus_ring(ui, &r, inner.shrink(2.0), th.rad_small(), th);
+        let hit = |m: Modifiers, k: Key| ui.input_mut(|i| i.consume_key(m, k));
+        let go = |to: usize| {
+            ui.data_mut(|d| d.insert_temp(key, to));
+            ui.ctx().request_repaint();
+        };
+        let (up, down) = (n.checked_sub(1), Some(n + 1).filter(|k| *k < idx.len()));
+        for (k, to) in [(Key::ArrowUp, up), (Key::ArrowDown, down)] {
+            if hit(Modifiers::ALT | Modifiers::SHIFT, k) {
+                if let (true, Some(to), Some(p)) = (o.movable, to, o.editable) {
+                    cx.act(Action::MoveTrack { playlist: p.into(), from: n, to });
+                    go(to);
+                }
+            } else if hit(Modifiers::NONE, k) {
+                to.into_iter().for_each(go);
+            }
+        }
+        if hit(Modifiers::NONE, Key::ArrowLeft) {
+            cx.act(Action::Like(t.clone(), true));
+        }
+        if hit(Modifiers::NONE, Key::ArrowRight) {
+            cx.act(Action::Queue(t.clone()));
+        }
+        if wished(ui.ctx(), "menu") {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&m));
+        }
+        enter = hit(Modifiers::NONE, Key::Enter);
+    }
     if !t.playable {
         r.on_hover_text("Ce titre n'est pas disponible.");
-    } else if r.double_clicked() || (r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) {
+    } else if r.double_clicked() || enter {
         play(cx, tracks, idx, n, o);
     }
 }
@@ -326,7 +438,7 @@ pub fn equalizer(ui: &Ui, c: egui::Pos2, th: &Theme, playing: bool) {
     }
 }
 
-pub fn menu(ui: &mut Ui, cx: &mut Cx, t: &Track, editable: Option<&str>) {
+pub fn menu(ui: &mut Ui, cx: &mut Cx, t: &Track, editable: Option<&str>, place: Option<(usize, usize)>) {
     ui.set_width(236.0);
     ui.spacing_mut().item_spacing.y = 2.0;
     let item = |ui: &mut Ui, ic: &str, text: &str| ui.add(egui::Button::new(format!("{ic}  {text}")).frame_when_inactive(false).min_size(vec2(ui.available_width(), 30.0))).clicked();
@@ -352,6 +464,13 @@ pub fn menu(ui: &mut Ui, cx: &mut Cx, t: &Track, editable: Option<&str>) {
         });
     });
     if let Some(p) = editable {
+        if let Some((n, len)) = place {
+            for (ok, ic, text, to) in [(n > 0, icon::ARROW_UP, "Monter", n.saturating_sub(1)), (n + 1 < len, icon::ARROW_DOWN, "Descendre", n + 1), (n > 1, icon::ARROW_LINE_UP, "Mettre en premier", 0), (n + 2 < len, icon::ARROW_LINE_DOWN, "Mettre en dernier", len - 1)] {
+                if ok && item(ui, ic, text) {
+                    cx.act(Action::MoveTrack { playlist: p.into(), from: n, to });
+                }
+            }
+        }
         if item(ui, icon::TRASH, "Retirer de cette playlist") {
             cx.act(Action::RemoveFrom { playlist: p.into(), track: t.clone() });
         }

@@ -60,9 +60,10 @@ pub fn show(app: &mut App, root: &mut Ui) {
         let bar = ui.max_rect();
         let back = ui.interact(bar, ui.scope_id().with("barre"), Sense::click_and_drag());
         if back.double_clicked() {
-            ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!big));
+            app.enlarge(ui.ctx(), !big);
         } else if back.drag_started_by(egui::PointerButton::Primary) {
             // Windows prend la main : il gère aussi l'ancrage aux bords de l'écran.
+            app.let_grow(ui.ctx());
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
         let y = bar.center().y;
@@ -96,11 +97,11 @@ pub fn show(app: &mut App, root: &mut Ui) {
                 app.leaving_soon = true;
             }
             if r.on_hover_text(tip).clicked() {
-                ui.ctx().send_viewport_cmd(match d {
-                    Dot::Minimize => ViewportCommand::Minimized(true),
-                    Dot::Maximize => ViewportCommand::Maximized(!big),
-                    Dot::Close => ViewportCommand::Close,
-                });
+                match d {
+                    Dot::Minimize => ui.ctx().send_viewport_cmd(ViewportCommand::Minimized(true)),
+                    Dot::Maximize => app.enlarge(ui.ctx(), !big),
+                    Dot::Close => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
+                }
             }
         }
         bar

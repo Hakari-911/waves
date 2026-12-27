@@ -1,12 +1,16 @@
 //! Éditeur de thèmes : couleurs, formes et galerie.
 use super::*;
 use crate::app::App;
-use crate::theme::{self, FONTS, Hex};
+use crate::theme::{self, FONTS};
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let th = app.th.clone();
     let mut d = app.editor.draft.clone();
     let before = d.clone();
+    app.editor.settle();
+    if app.editor.tab != 2 {
+        super::colors::keys(app, ui.ctx());
+    }
     egui::ScrollArea::vertical().id_salt(("themes", app.editor.tab)).auto_shrink(false).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Thèmes").font(FontId::new(26.0, semi())));
@@ -41,14 +45,19 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         });
         ui.add_space(8.0);
         match app.editor.tab {
-            0 => colors(ui, &th, &mut d),
+            0 => super::colors::show(app, ui, &th, &mut d),
             1 => shapes(ui, &th, &mut d),
             _ => gallery(app, ui, &th),
         }
         ui.add_space(24.0);
     });
     if d != before {
+        app.editor.remember(before);
         edited(app, d, ui.ctx());
+        app.editor.undo_for = app.editor.draft.name.clone();
+    }
+    if let Some(t) = app.editor.wish.take().and_then(|again| app.editor.travel(again)) {
+        edited(app, t, ui.ctx());
     }
 }
 
@@ -100,64 +109,6 @@ fn import(app: &mut App) {
         }
         Err(e) => app.acts.push(Action::Problem(e)),
     }
-}
-
-fn colors(ui: &mut Ui, th: &Theme, d: &mut Theme) {
-    let mut group = "";
-    let mut i = 0;
-    while i < Theme::SLOTS.len() {
-        let g = Theme::SLOTS[i].0;
-        if g != group {
-            group = g;
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new(g).font(FontId::new(14.0, semi())).color(th.text_dim.0));
-        }
-        let end = (i..Theme::SLOTS.len()).find(|&k| Theme::SLOTS[k].0 != g).unwrap_or(Theme::SLOTS.len());
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::splat(10.0);
-            for k in i..end {
-                swatch(ui, th, d, k);
-            }
-        });
-        i = end;
-    }
-}
-fn swatch(ui: &mut Ui, th: &Theme, d: &mut Theme, k: usize) {
-    let (_, label, hint) = Theme::SLOTS[k];
-    let (rect, r) = ui.allocate_exact_size(vec2(158.0, 92.0), Sense::click());
-    let h = hover_t(ui, &r);
-    let color = d.slot(k);
-    ui.painter().rect(rect, th.rad(), th.card.0, Stroke::new(1.0, mix(th.line.0, th.primary.0, h)), StrokeKind::Inside);
-    let top = (th.radius as u8).saturating_sub(1);
-    let chip = Rect::from_min_max(rect.min + Vec2::splat(1.0), pos2(rect.right() - 1.0, rect.top() + 42.0));
-    ui.painter().rect_filled(chip, CornerRadius { nw: top, ne: top, sw: 0, se: 0 }, *color);
-    line(ui, Rect::from_min_size(pos2(rect.left() + 11.0, rect.top() + 47.0), vec2(138.0, 20.0)), label, FontId::new(13.5, semi()), th.text.0);
-    line(ui, Rect::from_min_size(pos2(rect.left() + 11.0, rect.top() + 66.0), vec2(138.0, 18.0)), &Hex(*color).text(), FontId::monospace(12.0), th.text_dim.0);
-    label_for(&r, label);
-    let r = r.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint);
-    egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        ui.label(egui::RichText::new(label).font(FontId::new(14.0, semi())));
-        ui.spacing_mut().slider_width = 210.0;
-        egui::color_picker::color_picker_color32(ui, color, egui::color_picker::Alpha::Opaque);
-        let id = ui.scope_id().with("hexa");
-        let mut text = ui.data(|m| m.get_temp::<String>(id)).unwrap_or_else(|| Hex(*color).text());
-        let f = field(ui, th, &mut text, "#rrggbb", "", 160.0, false);
-        if f.changed() {
-            if let Some(c) = Hex::parse(&text) {
-                *color = c.0;
-            }
-        }
-        // Le texte tapé n'est gardé que pendant la saisie.
-        // Lu avant : `has_focus` prend le même verrou que `data_mut`.
-        let writing = f.has_focus();
-        ui.data_mut(|m| {
-            if writing {
-                m.insert_temp(id, text);
-            } else {
-                m.remove_temp::<String>(id);
-            }
-        });
-    });
 }
 
 fn shapes(ui: &mut Ui, th: &Theme, d: &mut Theme) {

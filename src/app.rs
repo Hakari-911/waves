@@ -55,6 +55,11 @@ pub enum Action {
     Like(Track, bool),
     AddTo { playlist: String, name: String, uris: Vec<String> },
     RemoveFrom { playlist: String, track: Track },
+    /// Change un titre de place dans une playlist ; `to` est sa place d'arrivée.
+    MoveTrack { playlist: String, from: usize, to: usize },
+    Mute,
+    /// Montre ou cache la colonne des playlists.
+    Library,
     /// `before` l'emporte ; `after` sert quand il n'y a rien dessous.
     MovePlaylist { id: String, after: Option<String>, before: Option<String> },
     ResetOrder,
@@ -223,6 +228,50 @@ impl Resume {
         Some(Self { body, uri: t.uri.clone(), ms, since: Instant::now() })
     }
 }
+/// Endroit où une reprise doit repartir, surveillé tant que le lecteur ne l'a pas atteint.
+struct Aim {
+    uri: String,
+    name: String,
+    ms: u64,
+    until: Instant,
+    again: Instant,
+    tries: u8,
+}
+#[derive(PartialEq, Debug)]
+enum Aimed {
+    /// Au bon endroit, ou plus rien à surveiller.
+    Done,
+    /// Un autre titre : cela ne dit rien.
+    Other,
+    /// Pas encore : cette position ne compte pas.
+    Wait,
+    /// Reparti du début : il faut l'envoyer au bon endroit.
+    Seek(u64),
+}
+impl Aim {
+    fn new(uri: String, name: String, ms: u64) -> Self {
+        let now = Instant::now();
+        Self { uri, name, ms, until: now + Duration::from_secs(20), again: now, tries: 3 }
+    }
+    fn check(&mut self, track: &Track, ms: f64, playing: bool, now: Instant) -> Aimed {
+        // Spotify remplace parfois un titre par sa copie d'un autre album : même nom, autre adresse.
+        if track.uri != self.uri && track.name != self.name {
+            return if now > self.until { Aimed::Done } else { Aimed::Other };
+        }
+        if now > self.until || ms + 3000.0 >= self.ms as f64 {
+            return Aimed::Done;
+        }
+        if !playing || now < self.again {
+            return Aimed::Wait;
+        }
+        if self.tries == 0 {
+            return Aimed::Done;
+        }
+        self.tries -= 1;
+        self.again = now + Duration::from_millis(1500);
+        Aimed::Seek(self.ms)
+    }
+}
 /// La musique en cours, gardée pour la prochaine ouverture.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Kept {
@@ -269,6 +318,51 @@ pub struct ThemeEditor {
     pub tab: usize,
     pub draft: Theme,
     pub unsaved: Option<(Theme, Instant)>,
+    /// Couleur en cours de réglage.
+    pub slot: usize,
+    /// Demande d'annuler (faux) ou de refaire (vrai).
+    pub wish: Option<bool>,
+    undo: Vec<Theme>,
+    redo: Vec<Theme>,
+    /// Thème dont parle l'historique : en choisir un autre l'efface.
+    pub undo_for: String,
+    touched: Option<Instant>,
+}
+impl ThemeEditor {
+    pub fn new(all: Vec<Theme>, draft: Theme) -> Self {
+        Self { all, tab: 0, draft, unsaved: None, slot: 0, wish: None, undo: vec![], redo: vec![], undo_for: String::new(), touched: None }
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+    pub fn settle(&mut self) {
+        if self.undo_for != self.draft.name {
+            (self.undo, self.redo) = (vec![], vec![]);
+            self.undo_for = self.draft.name.clone();
+        }
+    }
+    /// Retient l'état d'avant une retouche. Tout un glissé de souris ne compte que pour une.
+    pub fn remember(&mut self, before: Theme) {
+        if self.undo.is_empty() || self.touched.is_none_or(|t| t.elapsed() > Duration::from_millis(500)) {
+            self.undo.push(before);
+            if self.undo.len() > 60 {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        self.touched = Some(Instant::now());
+    }
+    /// Un pas en arrière ou en avant. Le nom reste celui du thème en cours.
+    pub fn travel(&mut self, again: bool) -> Option<Theme> {
+        let (from, to) = if again { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+        let t = from.pop()?;
+        to.push(self.draft.clone());
+        self.touched = None;
+        Some(Theme { name: self.draft.name.clone(), ..t })
+    }
 }
 /// Pages des Paramètres.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -295,7 +389,13 @@ pub struct NewPlaylist {
     pub uris: Vec<String>,
 }
 
+/// Playlist, puis place et titre au départ et à l'arrivée.
+type Moved = (String, (usize, String), (usize, String));
 enum Msg {
+    /// Un titre a changé de place chez Spotify, dans cette playlist.
+    Moved(String),
+    #[cfg(feature = "capture")]
+    Touche(egui::Event),
     Login(u64, Result<Tokens, String>),
     Installed(&'static str, Result<(), String>),
     Me(Res<Named>),
@@ -430,6 +530,14 @@ pub struct App {
     resume: Option<Resume>,
     /// Numéro du dernier départ demandé : les essais d'un départ plus ancien s'arrêtent.
     launches: Arc<AtomicU64>,
+    /// Déplacements dans les playlists, envoyés un par un et dans l'ordre : chacun compte sur le précédent.
+    moves: mpsc::Sender<Moved>,
+    /// Volume d'avant la coupure du son.
+    loud: u8,
+    aim: Option<Aim>,
+    /// Relancer la musique à l'ouverture, une fois sûr que rien ne joue ailleurs.
+    auto_play: Option<Instant>,
+    kept_text: String,
     /// Le titre affiché vient de la dernière fois : rien ne joue encore, « lecture » le reprendra.
     held: bool,
     /// Dessins après lesquels cacher la fenêtre, au démarrage en capsule.
@@ -469,6 +577,8 @@ pub struct App {
     big: Option<Rect>,
     pub hwnd: isize,
     quick_hide: Option<bool>,
+    /// La fenêtre change de taille d'un coup : Windows peut l'animer.
+    grow: Option<Instant>,
     /// La grande fenêtre revient sous cape, le temps d'être redessinée.
     covered: Option<(Instant, u8)>,
     /// La souris est sur « Réduire » : il faut une image de la fenêtre.
@@ -516,6 +626,8 @@ pub struct App {
     next_tool_check: Instant,
     next_download_check: Instant,
     counter: u64,
+    #[cfg(feature = "capture")]
+    typed: Vec<egui::Event>,
     #[cfg(feature = "capture")]
     capture: crate::app::capture::Capture,
 }
@@ -607,6 +719,20 @@ impl App {
                 Err(e) => m.fail(e),
             }
         });
+        let (moves, todo) = mpsc::channel::<Moved>();
+        let (a, m) = (api.clone(), mail.clone());
+        std::thread::spawn(move || for (id, from, to) in todo {
+            match a.move_item(&id, (from.0, &from.1), (to.0, &to.1)) {
+                Ok(true) => m.send(Msg::Moved(id)),
+                r => {
+                    match r {
+                        Err(e) => m.fail(e),
+                        _ => m.send(Msg::Problem("Cette playlist a changé ailleurs entre-temps. Waves l'a rechargée, réessaie.".into())),
+                    }
+                    m.send(Msg::Changed(id));
+                }
+            }
+        });
         let mut app = Self {
             skips,
             app_state: AppState::Closed,
@@ -623,6 +749,11 @@ impl App {
             reminded: None,
             resume: None,
             launches: Default::default(),
+            moves,
+            loud: 50,
+            aim: None,
+            auto_play: None,
+            kept_text: String::new(),
             held: false,
             hide_first: 0,
             kept: Instant::now(),
@@ -633,7 +764,7 @@ impl App {
             theme_from: th.clone(),
             theme_to: th.clone(),
             theme_since: None,
-            editor: ThemeEditor { all, tab: 0, draft: th.clone(), unsaved: None },
+            editor: ThemeEditor::new(all, th.clone()),
             th,
             demo,
             session: Session::Out,
@@ -688,6 +819,7 @@ impl App {
             big: None,
             hwnd: window_handle(cc),
             quick_hide: None,
+            grow: None,
             covered: None,
             leaving_soon: false,
             mini_start: None,
@@ -715,6 +847,8 @@ impl App {
             next_tool_check: Instant::now(),
             next_download_check: Instant::now(),
             counter: 0,
+            #[cfg(feature = "capture")]
+            typed: vec![],
             #[cfg(feature = "capture")]
             capture: Default::default(),
         };
@@ -752,6 +886,18 @@ impl App {
                     w if w.starts_with("lien ") => mail.send(Msg::Lien(w[5..].into())),
                     w if w.starts_with("page ") => mail.send(Msg::Essai(Action::Settings(ui::setup::PAGES[w[5..].parse().unwrap_or(0)].0))),
                     "accueil" => mail.send(Msg::Essai(Action::Go(View::Home))),
+                    "themes" => mail.send(Msg::Essai(Action::Go(View::Themes))),
+                    "liste" => mail.send(Msg::Essai(Action::Go(View::Playlist("demo0".into())))),
+                    w if w.starts_with("touche ") => {
+                        let mut m = Modifiers::NONE;
+                        let mut key = None;
+                        for p in w[7..].split('+') {
+                            match p { "ctrl" => (m.ctrl, m.command) = (true, true), "alt" => m.alt = true, "maj" => m.shift = true, k => key = Key::from_name(k) }
+                        }
+                        for pressed in [true, false] {
+                            mail.send(Msg::Touche(egui::Event::Key { key: key.expect("touche"), physical_key: None, pressed, repeat: false, modifiers: m }));
+                        }
+                    }
                     "discord" => mail.send(Msg::Essai(Action::DiscordPage)),
                     "chercher" => mail.send(Msg::Essai(Action::UpdateCheck)),
                     "mettre-a-jour" => mail.send(Msg::Essai(Action::UpdateGet)),
@@ -784,6 +930,8 @@ impl App {
             if let Some(k) = Kept::load() {
                 k.put_back(&mut app.now);
                 app.held = true;
+                // Au démarrage de Windows, la musique ne part jamais toute seule.
+                app.auto_play = (app.cfg.auto_play && !std::env::args().any(|a| a == "--capsule")).then(Instant::now);
             }
         }
         if std::env::args().any(|a| a == "--capsule") {
@@ -1169,7 +1317,34 @@ impl App {
             return;
         }
         if let Some(t) = Kept::new(&self.now).and_then(|k| serde_json::to_string(&k).ok()) {
-            let _ = crate::config::write_atomic(&Kept::path(), &t);
+            // En pause, rien ne change : inutile de réécrire le même fichier.
+            if t != self.kept_text && crate::config::write_atomic(&Kept::path(), &t).is_ok() {
+                self.kept_text = t;
+            }
+        }
+    }
+    /// Le lecteur dit où il en est. Vrai si cette position ne doit pas être montrée : la reprise n'y est pas encore.
+    fn astray(&mut self, ms: f64, playing: bool) -> bool {
+        let (Some(a), Some(t)) = (&mut self.aim, &self.now.track) else { return false };
+        match a.check(t, ms, playing, Instant::now()) {
+            Aimed::Done => self.aim = None,
+            Aimed::Other => {}
+            Aimed::Wait => return true,
+            Aimed::Seek(ms) => {
+                self.now.anchor(ms as f64);
+                match self.direct() {
+                    Some(s) => s.send("seek", json!({"position_ms": ms})),
+                    None => self.remote("seek", Method::PUT, vec![("position_ms", ms.to_string())]),
+                }
+                return true;
+            }
+        }
+        false
+    }
+    /// Relance la musique à l'ouverture, si le réglage le demande et que rien ne joue ailleurs.
+    fn start_alone(&mut self) {
+        if self.held && self.auto_play.take().is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            self.take_up(None);
         }
     }
     /// Playlists où l'on peut ranger un titre : les dernières utilisées, puis les autres dans l'ordre de la colonne.
@@ -1424,6 +1599,9 @@ impl App {
 
     fn start_playback(&mut self, body: Value, fallback: Option<String>, first: Option<Track>) {
         self.held = false;
+        self.auto_play = None;
+        let from = body["position_ms"].as_u64().unwrap_or(0);
+        self.aim = fallback.clone().filter(|_| from > 3000 && first.is_none()).map(|u| Aim::new(u, self.now.track.as_ref().map(|t| t.name.clone()).unwrap_or_default(), from));
         let launch_no = self.launches.fetch_add(1, Ordering::Relaxed) + 1;
         // Une reprise connaît la suite : elle sert si la playlist elle-même est refusée.
         let mut list: Vec<String> = fallback.iter().filter(|u| u.starts_with("spotify:track:")).cloned().collect();
@@ -1779,6 +1957,7 @@ impl App {
                 }
             }
             Action::Next | Action::Previous => {
+                self.aim = None;
                 let next = matches!(a, Action::Next);
                 if next && self.plays_for_real() {
                     self.feats.skipped();
@@ -1800,6 +1979,7 @@ impl App {
                 }
             }
             Action::Seek(ms) => {
+                self.aim = None;
                 self.now.anchor(ms as f64);
                 match self.direct() {
                     Some(s) => s.send("seek", json!({"position_ms": ms})),
@@ -1924,6 +2104,29 @@ impl App {
                         m.send(Msg::Changed(playlist));
                     });
                 }
+            }
+            Action::MoveTrack { playlist, from, to } => {
+                let Some(p) = self.pages.get_mut(&View::Playlist(playlist.clone())) else { return };
+                if from == to || from.max(to) >= p.tracks.len() {
+                    return;
+                }
+                let (a, b) = (p.tracks[from].uri.clone(), p.tracks[to].uri.clone());
+                let t = p.tracks.remove(from);
+                p.tracks.insert(to, t);
+                fx::start(ctx, fx::key("deplace"), (from as u32) << 16 | (to as u32 & 0xffff));
+                if !self.demo {
+                    let _ = self.moves.send((playlist, (from, a), (to, b)));
+                }
+            }
+            Action::Mute => {
+                let v = self.now.volume;
+                let to = if v == 0 { self.loud.max(5) } else { 0 };
+                self.loud = v;
+                self.act(Action::Volume(to, true), ctx);
+            }
+            Action::Library => {
+                self.cfg.library_hidden = !self.cfg.library_hidden;
+                self.cfg.save();
             }
             Action::MovePlaylist { id, after, before } => {
                 self.feat("ordre");
@@ -2237,7 +2440,9 @@ impl App {
     #[cfg(windows)]
     fn set_quick_hide(&mut self) {
         use windows_sys::Win32::Graphics::Dwm::*;
-        let on = self.cfg.mini_auto && self.th.animation > 0.0;
+        // L'animation de Windows gênerait celle vers la capsule ; pour agrandir ou rétablir, elle est la bienvenue.
+        let growing = self.grow.is_some_and(|t| t.elapsed() < Duration::from_millis(700));
+        let on = self.cfg.mini_auto && self.th.animation > 0.0 && !growing;
         if self.hwnd != 0 && self.quick_hide != Some(on) {
             if self.quick_hide.is_none() {
                 // Sans la barre de Windows, les coins arrondis se demandent.
@@ -2253,8 +2458,25 @@ impl App {
     }
     #[cfg(not(windows))]
     fn set_quick_hide(&mut self) {}
+    /// Agrandit la fenêtre, ou lui rend sa taille, avec l'animation de Windows.
+    pub fn enlarge(&mut self, ctx: &egui::Context, big: bool) {
+        self.let_grow(ctx);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(big));
+    }
+    /// À appeler juste avant un geste qui peut agrandir la fenêtre, comme la glisser vers le haut de l'écran.
+    pub fn let_grow(&mut self, ctx: &egui::Context) {
+        self.grow = Some(Instant::now());
+        self.set_quick_hide();
+        ctx.request_repaint_after(Duration::from_millis(750));
+    }
     /// Garde la place de la fenêtre, et une image récente quand la souris part vers la barre de titre.
     fn watch_window(&mut self, ctx: &egui::Context) {
+        #[cfg(windows)]
+        if self.grow.is_some() && unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(1) } < 0 {
+            // Le bouton est encore tenu : le geste n'est pas fini.
+            self.grow = Some(Instant::now());
+            ctx.request_repaint_after(Duration::from_millis(750));
+        }
         self.set_quick_hide();
         let ppp = ctx.pixels_per_point();
         let (rect, leaving) = ctx.input(|i| (i.viewport().inner_rect, i.events.iter().any(|e| matches!(e, egui::Event::PointerGone))));
@@ -2682,6 +2904,12 @@ impl App {
             Msg::Remote(Err(_)) => self.next_poll = Instant::now() + Duration::from_secs(60),
             Msg::Queue(current, q) => self.on_queue(current, q, None),
             Msg::Skipped => self.now.sent(),
+            Msg::Moved(id) => if self.now.context.as_deref().is_some_and(|c| c.ends_with(&id)) {
+                // La suite à jouer vient de changer.
+                self.refresh_queue(1200);
+            },
+            #[cfg(feature = "capture")]
+            Msg::Touche(e) => self.typed.push(e),
             // Le lecteur s'est réveillé entre-temps : il dira lui-même où il en est.
             Msg::NoPlace(_) if self.solo_active => if let Some(s) = self.direct() {
                 s.send("get_state", Value::Null);
@@ -2822,6 +3050,11 @@ impl App {
         if self.held {
             match &e {
                 // La musique est partie d'ailleurs, par exemple du téléphone : elle passe avant le souvenir.
+                // Fermé brusquement la dernière fois, Soloist peut se croire encore en lecture sans jouer : la réponse de Spotify tranche.
+                E::Status(s) if s == "playing" && !self.solo_active => {
+                    self.next_poll = self.next_poll.min(Instant::now() + Duration::from_millis(300));
+                    return;
+                }
                 E::Status(s) if s == "playing" => {
                     self.held = false;
                     if let Some(s) = &self.solo {
@@ -2848,6 +3081,7 @@ impl App {
                 }
                 if self.solo_active {
                     self.now.device = "Ce PC".into();
+                    self.start_alone();
                 }
             }
             E::Stopped(why) => {
@@ -2876,6 +3110,7 @@ impl App {
                 self.now.playing = matches!(s.as_str(), "playing" | "buffering");
                 self.now.anchor(pos);
             }
+            E::Position { ms, .. } if self.astray(ms, self.now.playing) => {}
             E::Position { ms, at, speed } => (self.now.ms, self.now.at, self.now.speed) = (ms, at, speed),
             E::Volume(v) => if Instant::now() > self.hold {
                 self.now.volume = v;
@@ -2890,8 +3125,9 @@ impl App {
         if self.solo_active || Instant::now() < self.hold {
             return;
         }
-        if self.held && !r.as_ref().is_some_and(|r| r.playing) {
-            return;
+        // Juste après une fermeture, Spotify croit encore un moment que l'ancien Waves joue : l'endroit gardé fait foi.
+        if self.held && !r.as_ref().is_some_and(|r| r.playing && r.device.name != soloist::DEVICE_NAME) {
+            return self.start_alone();
         }
         self.held = false;
         let Some(r) = r else {
@@ -2919,7 +3155,9 @@ impl App {
         self.now.quality.clear();
         self.now.playing = r.playing;
         self.now.speed = 1.0;
-        self.now.anchor(r.position_ms as f64);
+        if !self.astray(r.position_ms as f64, r.playing) {
+            self.now.anchor(r.position_ms as f64);
+        }
         if let Some(v) = r.volume {
             self.now.volume = v;
         }
@@ -2964,7 +3202,7 @@ impl App {
         self.watch_games(ctx);
         ui::veille::watch(self);
         self.mind_feats();
-        if self.kept.elapsed() > Duration::from_secs(if self.now.playing { 15 } else { 60 }) {
+        if self.kept.elapsed() > Duration::from_secs(5) {
             self.keep();
         }
         if self.retry.is_some_and(|t| now >= t) {
@@ -3096,14 +3334,40 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let typing = ctx.egui_wants_keyboard_input();
+        // Un bouton ou une ligne choisis au clavier ne comptent pas : seulement un champ où l'on écrit.
+        let typing = ctx.text_edit_focused();
         let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         let mut acts = vec![];
         // Ctrl+V n'importe où dans Waves, hors d'un champ, ouvre un lien Spotify.
         if let (false, Some(t)) = (typing, ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None }))) {
             self.open_link(&t);
         }
-        if hit(Modifiers::COMMAND, Key::K) || hit(Modifiers::COMMAND, Key::F) {
+        // D'abord les combinaisons les plus longues : « Alt+J » répondrait aussi à « Alt+Maj+J ».
+        self.spotify_keys(ctx, &mut acts);
+        if !self.asking() && hit(Modifiers::COMMAND, Key::F) {
+            let page = matches!(self.view, View::Playlist(_) | View::Liked) && !self.scene.open;
+            if page {
+                ui::wish(ctx, "filtre-titres");
+            } else {
+                self.reach_library(ctx);
+            }
+        }
+        if !typing && !self.scene.open && !self.asking() && hit(Modifiers::ALT, Key::J) {
+            ui::wish(ctx, "menu");
+            if !ui::tracks::holds_keys(ctx) {
+                ui::wish(ctx, "fleche");
+            }
+        }
+        // Rien n'est choisi au clavier : une flèche entre dans la liste.
+        if !typing && !self.scene.open && !self.asking() && ctx.memory(|m| m.focused().is_none()) && !egui::Popup::is_any_open(ctx) && (hit(Modifiers::NONE, Key::ArrowDown) || hit(Modifiers::NONE, Key::ArrowUp)) {
+            // egui avancerait sinon d'une ligne de plus dans la foulée.
+            ctx.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+            ui::wish(ctx, "fleche");
+        }
+        if !typing && hit(Modifiers::NONE, Key::M) {
+            acts.push(Action::Mute);
+        }
+        if hit(Modifiers::COMMAND, Key::K) || hit(Modifiers::COMMAND, Key::L) {
             self.search.focus = true;
             acts.push(Action::Go(View::Search));
         }
@@ -3130,7 +3394,7 @@ impl App {
             acts.push(Action::Full(false));
         }
         // Espace active aussi le bouton choisi au clavier : on lui laisse la priorité.
-        if !typing && ctx.memory(|m| m.focused().is_none()) && hit(Modifiers::NONE, Key::Space) {
+        if !typing && (ctx.memory(|m| m.focused().is_none()) || ui::tracks::holds_keys(ctx)) && hit(Modifiers::NONE, Key::Space) {
             acts.push(Action::Toggle);
         }
         if ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Extra1)) {
@@ -3140,6 +3404,69 @@ impl App {
             acts.push(Action::Forward);
         }
         self.acts.extend(acts);
+    }
+
+    /// Raccourcis de Spotify en « Alt+Maj », aux mêmes touches que dans son app, plus l'aide et les Paramètres.
+    fn spotify_keys(&mut self, ctx: &egui::Context, acts: &mut Vec<Action>) {
+        let both = Modifiers::ALT | Modifiers::SHIFT;
+        let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        // Selon le clavier, « Maj+1 » donne un chiffre ou un signe : c'est la touche elle-même qui compte.
+        let digit = |k: Key| ctx.input_mut(|i| {
+            let n = i.events.len();
+            i.events.retain(|e| !matches!(e, egui::Event::Key { key, physical_key, pressed: true, modifiers, .. } if modifiers.alt && modifiers.shift && !modifiers.ctrl && (*key == k || *physical_key == Some(k))));
+            n != i.events.len()
+        });
+        for (k, v) in [(Key::H, View::Home), (Key::S, View::Liked), (Key::Q, View::Queue)] {
+            if hit(both, k) {
+                acts.push(Action::Go(v));
+            }
+        }
+        if digit(Key::Num4) {
+            acts.push(Action::Go(View::Albums));
+        }
+        if digit(Key::Num0) || digit(Key::Num1) {
+            self.reach_library(ctx);
+        }
+        if hit(both, Key::J) {
+            let part = |c: &str, kind: &str| c.strip_prefix(kind).map(str::to_owned);
+            let place = self.now.context.as_deref().and_then(|c| part(c, "spotify:playlist:").map(View::Playlist).or(part(c, "spotify:album:").map(View::Album)));
+            let album = self.now.track.as_ref().filter(|t| !t.album.id.is_empty()).map(|t| View::Album(t.album.id.clone()));
+            acts.push(place.or(album).map_or(Action::Toast("Rien n'est en lecture.".into()), Action::Go));
+        }
+        if hit(both, Key::M) {
+            self.search.text.clear();
+            self.search_changed();
+            acts.push(Action::Go(View::Search));
+        }
+        if hit(both, Key::B) {
+            acts.extend(self.now.track.clone().map(|t| Action::Like(t, self.now.saved != Some(true))));
+        }
+        if hit(both, Key::R) {
+            acts.push(Action::Full(!self.scene.open));
+        }
+        if hit(both, Key::L) {
+            acts.push(Action::Library);
+        }
+        if hit(both, Key::F6) {
+            acts.push(Action::Settings(SetPage::Account));
+        }
+        for (on, what) in [(digit(Key::Num2), "podcasts"), (digit(Key::Num3), "artistes"), (digit(Key::Num5), "livres audio"), (hit(both, Key::N), "nouveautés"), (hit(both, Key::C), "classements")] {
+            if on {
+                acts.push(Action::Toast(format!("Waves n'a pas de page « {what} ».")));
+            }
+        }
+        if hit(Modifiers::COMMAND, Key::Questionmark) || hit(Modifiers::COMMAND, Key::Slash) || hit(Modifiers::NONE, Key::F1) {
+            acts.push(Action::Settings(SetPage::About));
+        }
+        if hit(Modifiers::COMMAND, Key::Comma) {
+            acts.push(Action::Go(View::Settings));
+        }
+    }
+    /// Montre la colonne des playlists et place le curseur dans son filtre.
+    fn reach_library(&mut self, ctx: &egui::Context) {
+        self.cfg.library_hidden = false;
+        self.scene.open = false;
+        ui::wish(ctx, "filtre-playlists");
     }
 
     fn background(&self, ui: &egui::Ui) {
@@ -3345,6 +3672,21 @@ mod tests {
         assert_eq!((r, plays.len(), told.len()), (Ok(()), 0, 0));
     }
     #[test]
+    fn la_reprise_vise_le_bon_endroit() {
+        let t = |uri: &str, name: &str| Track { uri: uri.into(), name: name.into(), ..Default::default() };
+        let (here, now) = (t("a", "Titre"), Instant::now());
+        let after = |ms| now + Duration::from_millis(ms);
+        let mut a = Aim::new("a".into(), "Titre".into(), 61_000);
+        assert_eq!(a.check(&t("z", "Autre"), 5000.0, true, after(10)), Aimed::Other, "l'ancien titre ne compte pas");
+        assert_eq!(a.check(&here, 0.0, false, after(20)), Aimed::Wait, "pas encore parti");
+        assert_eq!(a.check(&here, 0.0, true, after(30)), Aimed::Seek(61_000), "reparti du début");
+        assert_eq!(a.check(&here, 400.0, true, after(400)), Aimed::Wait, "on lui laisse le temps");
+        assert_eq!(a.check(&t("copie", "Titre"), 61_200.0, true, after(900)), Aimed::Done, "arrivé, même sous une autre adresse");
+        // Il refuse toujours : on n'insiste pas sans fin.
+        let seeks = (0..20).filter(|i| matches!(a.check(&here, 100.0, true, after(2000 + i * 1600)), Aimed::Seek(_))).count();
+        assert_eq!((seeks, a.check(&here, 100.0, true, after(40_000))), (2, Aimed::Done));
+    }
+    #[test]
     fn retrouve_la_musique_d_hier() {
         let list = crate::demo::tracks(0, 60);
         let mut n = Now::new(50);
@@ -3438,13 +3780,17 @@ impl eframe::App for App {
             egui::Panel::bottom("lecteur").show_separator_line(false).frame(none.inner_margin(m)).show(root, |ui| ui::player::show(self, ui));
             egui::Panel::left("rail").resizable(false).show_separator_line(false).exact_size(60.0).frame(none).show(root, |ui| ui::pages::rail(self, ui));
             let (behind_lib, behind) = (root.painter().add(egui::Shape::Noop), root.painter().add(egui::Shape::Noop));
-            let lib = egui::Panel::left("bibliotheque").resizable(true).show_separator_line(false).default_size(self.cfg.library_width).size_range(190.0..=400.0).frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(10)).show(root, |ui| ui::pages::library(self, ui));
-            self.cfg.library_width = lib.response.rect.width();
+            let lib = (!self.cfg.library_hidden).then(|| egui::Panel::left("bibliotheque").resizable(true).show_separator_line(false).default_size(self.cfg.library_width).size_range(190.0..=400.0).frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(10)).show(root, |ui| ui::pages::library(self, ui)).response.rect);
+            if let Some(r) = lib {
+                self.cfg.library_width = r.width();
+            }
             let page = egui::CentralPanel::default().frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(egui::Margin { left: 22, right: 14, top: 16, bottom: 6 }).outer_margin(egui::Margin { left: 8, right: 10, top: 0, bottom: 0 })).show(root, |ui| self.content(ui));
             if film.is_some() {
                 let m = page.response.rect;
                 let page = Rect::from_min_max(pos2(m.left() + 8.0, m.top()), pos2(m.right() - 10.0, m.bottom()));
-                root.painter().set(behind_lib, ui::glass::pane(root, &self.th, lib.response.rect, self.th.radius));
+                if let Some(r) = lib {
+                    root.painter().set(behind_lib, ui::glass::pane(root, &self.th, r, self.th.radius));
+                }
                 root.painter().set(behind, ui::glass::pane(root, &self.th, page, self.th.radius));
             }
         } else if !inside {
@@ -3468,6 +3814,7 @@ impl eframe::App for App {
     }
     #[cfg(feature = "capture")]
     fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+        raw.events.append(&mut self.typed);
         self.capture_input(raw);
     }
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
@@ -3483,6 +3830,11 @@ impl eframe::App for App {
         self.keep();
         self.save_theme();
         self.cfg.save();
+        if let Some(s) = self.direct().filter(|_| self.now.playing) {
+            // Mis en pause avant de partir : Spotify retient l'endroit et ne croit pas qu'il joue encore.
+            s.send("pause", Value::Null);
+            std::thread::sleep(Duration::from_millis(350));
+        }
         self.solo = None;
         if let (true, Some(id)) = (self.uses_app() && self.on_this_pc() && self.now.playing && !self.demo, self.app_device.clone()) {
             // L'app Spotify reste ouverte : sans cela, la musique continuerait sans Waves.
@@ -3521,7 +3873,7 @@ mod capture {
             let n = CALLS.fetch_add(1, Ordering::Relaxed);
             let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64 / 500;
             if LAST.swap(t, Ordering::Relaxed) != t {
-                let line = format!("cachee={} mini={} lecture={} volume={} position={} appels={n}\n", self.hidden, self.mini, self.now.playing, self.now.volume, clock(self.now.position()));
+                let line = format!("cachee={} mini={} lecture={} volume={} position={} vue={:?} colonne={} plein={} aime={:?} file={} titres={:?} message={:?} appels={n}\n", self.hidden, self.mini, self.now.playing, self.now.volume, clock(self.now.position()), self.view, !self.cfg.library_hidden, self.scene.open, self.now.saved, self.now.queue.len(), self.pages.get(&self.view).map(|p| p.tracks.iter().take(5).map(|t| t.name.as_str()).collect::<Vec<_>>()), self.toasts.last().map(|t| &t.text));
                 use std::io::Write;
                 let _ = std::fs::OpenOptions::new().create(true).append(true).open(path).and_then(|mut f| f.write_all(line.as_bytes()));
             }
@@ -3583,6 +3935,20 @@ mod capture {
                 (27, 20) => at(760.0, 772.0, None),
                 (28, 3) => at(700.0, 450.0, None),
                 (26, 60) => at(200.0, 338.0, Some(false)),
+                // Touche une carte de la maquette, règle sa couleur, recolore tout, puis annule.
+                (31, 10) => at(585.0, 565.0, Some(true)),
+                (31, 12) => at(585.0, 565.0, Some(false)),
+                (31, 50) => at(1000.0, 480.0, Some(true)),
+                (31, 58) => at(1150.0, 420.0, None),
+                (31, 62) => at(1150.0, 420.0, Some(false)),
+                (31, 90) => at(659.0, 265.0, Some(true)),
+                (31, 92) => at(659.0, 265.0, Some(false)),
+                (31, 135) | (31, 175) => raw.events.push(egui::Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND | Modifiers::CTRL }),
+                // Prend le premier titre et le pose après le troisième.
+                (32, 20) => at(650.0, 362.0, Some(true)),
+                (32, 24) => at(650.0, 380.0, None),
+                (32, 30) => at(650.0, 500.0, None),
+                (32, 84) => at(650.0, 500.0, Some(false)),
                 (30, 9) => at(30.0, 178.0, None),
                 (30, 24) => at(30.0, 272.0, None),
                 (30, 60) => at(700.0, 400.0, None),
@@ -3596,7 +3962,7 @@ mod capture {
                 self.capture.step = n;
             }
             self.capture.frames += 1;
-            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "liquide", "connexion"];
+            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "liquide", "palette", "ranger", "connexion"];
             let Some(name) = names.get(self.capture.step) else { return ctx.send_viewport_cmd(egui::ViewportCommand::Close) };
             if self.capture.frames == 1 {
                 match *name {
@@ -3648,6 +4014,15 @@ mod capture {
                     }
                     "pause" => self.now.playing = false,
                     "liquide" => self.go(View::Home),
+                    "ranger" => {
+                        self.set_theme(usual(), ctx);
+                        self.go(View::Playlist("demo0".into()));
+                    }
+                    "palette" => {
+                        self.set_theme(usual(), ctx);
+                        self.go(View::Themes);
+                        self.editor.tab = 0;
+                    }
                     "galerie" => {
                         self.go(View::Themes);
                         self.editor.tab = 2;
@@ -3660,7 +4035,14 @@ mod capture {
                     }
                 }
             }
-            let len = if *name == "liquide" { 200 } else { 70 };
+            let len = if matches!(*name, "liquide" | "palette" | "ranger") { 200 } else { 70 };
+            if matches!(*name, "palette" | "ranger") && [40, 80, 120, 160, 190].contains(&self.capture.frames) {
+                let path = dir.join(format!("film-{:03}.png", self.capture.frames));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img: Arc<egui::ColorImage>| {
+                    let raw: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                    let _ = image::save_buffer(path, &raw, img.width() as u32, img.height() as u32, image::ColorType::Rgba8);
+                })));
+            }
             if *name == "liquide" {
                 // La barre seule, image par image : voisin, long trajet, puis une playlist.
                 match self.capture.frames {

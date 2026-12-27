@@ -142,11 +142,8 @@ pub fn volume(app: &mut App, c: &mut Ui, th: &Theme, size: f32, long: f32) {
         app.acts.push(Action::Volume((v * 100.0).round() as u8, done));
     }
     let ic = match app.now.volume { 0 => icon::SPEAKER_X, 1..=45 => icon::SPEAKER_LOW, _ => icon::SPEAKER_HIGH };
-    if icon_btn(c, th, ic, size, false, if app.now.volume == 0 { "Remettre le son" } else { "Couper le son" }).clicked() {
-        let id = egui::Id::unique("volume-avant");
-        let before: u8 = c.data(|d| d.get_temp(id)).unwrap_or(50);
-        c.data_mut(|d| d.insert_temp(id, app.now.volume));
-        app.acts.push(Action::Volume(if app.now.volume == 0 { before.max(5) } else { 0 }, true));
+    if icon_btn(c, th, ic, size, false, if app.now.volume == 0 { "Remettre le son (M)" } else { "Couper le son (M)" }).clicked() {
+        app.acts.push(Action::Mute);
     }
 }
 /// La molette règle le volume.

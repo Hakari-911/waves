@@ -356,6 +356,11 @@ fn log(app: &mut App, ui: &mut Ui, th: &Theme) {
     }
 }
 fn sound(app: &mut App, ui: &mut Ui, th: &Theme) {
+    if toggle(ui, th, &mut app.cfg.auto_play, "Relancer la musique toute seule quand j'ouvre Waves") {
+        app.acts.push(Action::SaveConfig);
+    }
+    dim(ui, th, "Sinon, le dernier titre attend en pause, là où il s'est arrêté. Jamais au démarrage de Windows, ni si la musique joue déjà ailleurs.");
+    ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(match app.cfg.player { Some(Player::App) => "La musique est jouée par l'app Spotify.", Some(Player::Soloist) => "La musique est jouée par Soloist, le petit lecteur de Spotify.", None => "Choisis ce qui joue la musique sur ce PC." });
         if button(ui, th, icon::ARROWS_LEFT_RIGHT, "Comparer et choisir", if app.cfg.player.is_none() { Kind::Main } else { Kind::Quiet }).clicked() {
@@ -384,6 +389,10 @@ fn window(app: &mut App, ui: &mut Ui, th: &Theme) {
     }
     dim(ui, th, if app.cfg.close_hides { "Fermer range Waves près de l'horloge. Pour l'arrêter : clic droit sur son icône, puis « Quitter »." } else { "Fermer la fenêtre arrête la musique et quitte Waves." });
     section(ui, "Affichage");
+    let mut shown = !app.cfg.library_hidden;
+    if toggle(ui, th, &mut shown, "Montrer la colonne des playlists (Alt+Maj+L)") {
+        app.acts.push(Action::Library);
+    }
     ui.horizontal(|ui| {
         ui.label("Taille de l'interface");
         ui.spacing_mut().slider_width = 200.0;
@@ -611,14 +620,61 @@ fn account(app: &mut App, ui: &mut Ui, th: &Theme) {
     });
     dim(ui, th, "La connexion est gardée dans le Gestionnaire d'identification de Windows. Ton mot de passe n'est jamais vu par Waves.");
 }
+/// Les raccourcis, par groupes. Ceux de Spotify gardent les mêmes touches.
+const KEYS: [(&str, &[(&str, &str)]); 4] = [
+    ("Lecture", &[
+        ("Espace", "Lecture ou pause"),
+        ("M", "Couper ou remettre le son"),
+        ("Ctrl + ← →", "Titre précédent ou suivant"),
+        ("Ctrl + ↑ ↓", "Volume"),
+        ("Ctrl + S", "Lecture aléatoire"),
+        ("Ctrl + R", "Répéter"),
+        ("Alt + Maj + B", "Liker le titre en cours, ou retirer le like"),
+    ]),
+    ("Dans une liste de titres", &[
+        ("↑ ↓", "Titre au-dessus ou en dessous"),
+        ("Entrée", "Lire le titre choisi"),
+        ("←", "L'ajouter aux titres likés"),
+        ("→", "L'ajouter à la file"),
+        ("Alt + J", "Ouvrir son menu"),
+        ("Alt + Maj + ↑ ↓", "Le déplacer dans ta playlist"),
+        ("Ctrl + F", "Filtrer la liste"),
+    ]),
+    ("Aller à", &[
+        ("Ctrl + K  ou  Ctrl + L", "Recherche"),
+        ("Alt + Maj + H", "Accueil"),
+        ("Alt + Maj + S", "Titres likés"),
+        ("Alt + Maj + Q", "File d'attente"),
+        ("Alt + Maj + J", "Playlist ou album en cours"),
+        ("Alt + Maj + M", "Pour toi"),
+        ("Alt + Maj + 0  ou  1", "Chercher dans tes playlists"),
+        ("Alt + Maj + 4", "Albums enregistrés"),
+        ("Alt + ← →", "Page précédente ou suivante"),
+    ]),
+    ("Fenêtre", &[
+        ("Alt + Maj + R  ou  F11", "Plein écran, Échap pour sortir"),
+        ("Alt + Maj + L", "Montrer ou cacher la colonne des playlists"),
+        ("Ctrl + M", "Mini-lecteur"),
+        ("F5", "Actualiser la page"),
+        ("Ctrl + ,", "Paramètres"),
+        ("Ctrl + ?  ou  F1", "Cette aide"),
+        ("Alt + Maj + F6", "Page Compte, pour se déconnecter"),
+    ]),
+];
 fn keys(ui: &mut Ui, th: &Theme) {
-    egui::Grid::new("raccourcis").num_columns(2).spacing([28.0, 7.0]).show(ui, |ui| {
-        for (k, t) in [("Espace", "Lecture ou pause"), ("Ctrl + ← →", "Titre précédent ou suivant"), ("Ctrl + ↑ ↓", "Volume"), ("Ctrl + K", "Rechercher"), ("Ctrl + M", "Mini-lecteur"), ("F11", "Plein écran, Échap pour sortir"), ("Ctrl + S / Ctrl + R", "Aléatoire / répéter"), ("Alt + ← →", "Page précédente ou suivante"), ("F5", "Actualiser la page")] {
-            ui.label(egui::RichText::new(k).font(FontId::new(13.5, semi())));
-            dim(ui, th, t);
-            ui.end_row();
-        }
-    });
+    for (title, list) in KEYS {
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new(title).font(FontId::new(14.0, semi())).color(th.text_dim.0));
+        egui::Grid::new(("raccourcis", title)).num_columns(2).min_col_width(190.0).spacing([24.0, 7.0]).show(ui, |ui| {
+            for (k, t) in list {
+                ui.label(egui::RichText::new(*k).font(FontId::new(13.5, semi())));
+                dim(ui, th, t);
+                ui.end_row();
+            }
+        });
+    }
+    ui.add_space(6.0);
+    dim(ui, th, "Podcasts, livres audio, artistes, nouveautés et classements n'ont pas de page dans Waves : leurs raccourcis Spotify le rappellent.");
 }
 fn go(ui: &mut Ui, app: &mut App, th: &Theme, ic: &str, text: &str, v: View) {
     if button(ui, th, ic, text, Kind::Quiet).clicked() {

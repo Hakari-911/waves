@@ -214,6 +214,54 @@ pub fn from_spicetify(text: &str, folder: &str) -> Vec<Theme> {
         .collect()
 }
 
+/// Éclat perçu, de 0 à 1.
+pub fn light(c: Color32) -> f32 {
+    let [r, g, b, _] = c.to_srgba_unmultiplied();
+    let r = egui::Rgba::from(Color32::from_rgb(r, g, b));
+    0.2126 * r.r() + 0.7152 * r.g() + 0.0722 * r.b()
+}
+/// Contraste entre deux couleurs : 4,5 suffit pour lire un petit texte.
+pub fn ratio(a: Color32, b: Color32) -> f32 {
+    let (x, y) = (light(a), light(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+/// La couleur de cette teinte qui a exactement cet éclat ; elle pâlit s'il est trop fort pour elle.
+fn shade(h: f32, s: f32, y: f32) -> Color32 {
+    let at = |s: f32, v: f32| { let c = egui::Rgba::from(egui::ecolor::Hsva::new(h.rem_euclid(1.0), s, v, 1.0)); 0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() };
+    let (mut lo, mut hi) = (0.0, s);
+    if at(s, 1.0) < y {
+        for _ in 0..16 {
+            let m = (lo + hi) / 2.0;
+            if at(m, 1.0) < y { hi = m } else { lo = m }
+        }
+        return egui::ecolor::Hsva::new(h.rem_euclid(1.0), lo, 1.0, 1.0).into();
+    }
+    egui::ecolor::Hsva::new(h.rem_euclid(1.0), s, y / at(s, 1.0), 1.0).into()
+}
+impl Theme {
+    /// Le même thème dans une autre teinte. Chaque couleur garde son éclat, donc les textes restent aussi lisibles.
+    pub fn recolor(&self, c: Color32) -> Theme {
+        let to = egui::ecolor::Hsva::from(c);
+        let (mut t, grey) = (self.clone(), to.s < 0.08);
+        let sat = |lo: f32, hi: f32, old: Hex| if grey { 0.0 } else { egui::ecolor::Hsva::from(old.0).s.clamp(lo, hi) };
+        let (lo, hi) = if self.dark { (0.45, 0.72) } else { (0.06, 0.24) };
+        for x in [&mut t.bg, &mut t.panel, &mut t.card, &mut t.hover, &mut t.selected, &mut t.line, &mut t.topbar] {
+            *x = Hex(shade(to.h, sat(lo, hi, *x), light(x.0)));
+        }
+        t.text = Hex(shade(to.h, sat(0.02, 0.10, t.text), light(t.text.0)));
+        t.text_dim = Hex(shade(to.h, sat(0.10, 0.35, t.text_dim), light(t.text_dim.0)));
+        let y = if self.dark { light(c).clamp(0.24, 0.62) } else { light(c).clamp(0.07, 0.15) };
+        let s = if grey { 0.0 } else { to.s.max(0.55) };
+        t.primary = Hex(shade(to.h, s, if grey && self.dark { 0.85 } else { y }));
+        t.secondary = Hex(shade(to.h + 0.05, s, if self.dark { y * 0.6 } else { y * 1.3 }));
+        if !grey {
+            t.tertiary = Hex(shade(to.h + 0.42, 0.55, light(self.tertiary.0)));
+            t.alternate = Hex(shade(to.h - 0.13, 0.65, light(self.alternate.0)));
+        }
+        t
+    }
+}
+
 /// 24 tranches de teinte, pondérées par la saturation : poids, saturation, teinte et éclat cumulés.
 fn hues(img: &egui::ColorImage) -> [(f32, f32, f32, f32); 24] {
     let mut bins = [(0f32, 0f32, 0f32, 0f32); 24];

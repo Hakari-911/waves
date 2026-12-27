@@ -1,5 +1,6 @@
 //! Petits composants communs à toutes les pages.
 pub mod choice;
+pub mod colors;
 pub mod feats;
 pub mod fx;
 pub mod glass;
@@ -37,6 +38,17 @@ impl Cx<'_> {
     pub fn act(&mut self, a: Action) {
         self.acts.push(a);
     }
+}
+
+/// Souhait adressé à une page, par un raccourci. Oublié s'il n'est pas exaucé tout de suite.
+pub fn wish(ctx: &egui::Context, what: &'static str) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("souhait", what)), pass));
+    ctx.request_repaint();
+}
+pub fn wished(ctx: &egui::Context, what: &'static str) -> bool {
+    let (id, pass) = (egui::Id::unique(("souhait", what)), ctx.cumulative_pass_nr());
+    ctx.data_mut(|d| d.remove_temp::<u64>(id)).is_some_and(|p| pass - p <= 3)
 }
 
 pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {

@@ -62,6 +62,7 @@ pub struct Config {
     pub ytdlp_path: Option<PathBuf>,
     pub volume: u8,
     pub library_width: f32,
+    pub library_hidden: bool,
     pub video_precision: Precision,
     pub video_auto_create: bool,
     pub zoom: f32,
@@ -89,6 +90,8 @@ pub struct Config {
     pub veille_on: u8,
     /// Démarre avec Windows, en capsule. `None` : pas encore inscrit.
     pub startup: Option<bool>,
+    /// Relancer la musique toute seule quand on ouvre Waves.
+    pub auto_play: bool,
     /// Enfonce la capsule dans le bord quand une app est en plein écran.
     pub tuck: bool,
     /// Cherche les nouvelles versions.
@@ -119,6 +122,7 @@ impl Default for Config {
             soloist_key_set: false,
             ytdlp_path: None,
             volume: 60,
+            library_hidden: false,
             library_width: 250.0,
             video_precision: Precision::Normale,
             video_auto_create: false,
@@ -137,6 +141,7 @@ impl Default for Config {
             veille: 5,
             veille_on: 0,
             startup: None,
+            auto_play: false,
             tuck: true,
             updates: true,
             lyrics: false,

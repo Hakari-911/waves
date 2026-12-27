@@ -287,6 +287,34 @@ impl Api {
         self.call(Method::DELETE, &format!("/playlists/{id}/items"), &[], Some(json!({"items": [{"uri": uri}]}))).map(drop)
     }
 
+    /// Adresses des éléments d'une playlist à partir de `offset`. `None` : un élément que Waves n'affiche pas.
+    fn places(&self, id: &str, offset: usize, limit: usize) -> Res<(Vec<Option<String>>, bool)> {
+        let v = self.get(&format!("/playlists/{id}/items"), &[("limit", &limit.to_string()), ("offset", &offset.to_string())])?;
+        Ok((v["items"].as_array().into_iter().flatten().map(|v| Track::parse_entry(v).map(|t| t.uri)).collect(), !v["next"].is_null()))
+    }
+    /// Déplace un titre dans une playlist. `from` et `to` : places à l'écran, avec le titre qui s'y trouve.
+    /// Faux : la playlist n'est plus celle qu'on affiche, et rien n'a été touché.
+    pub fn move_item(&self, id: &str, from: (usize, &str), to: (usize, &str)) -> Res<bool> {
+        let there = |(n, uri): (usize, &str)| Ok(self.places(id, n, 1)?.0.first() == Some(&Some(uri.to_owned())));
+        let (mut a, mut b) = (from.0, to.0);
+        if !(there(from)? && there(to)?) {
+            // Des éléments invisibles décalent peut-être les places : on relit toute la liste pour les retrouver.
+            let (mut all, mut more) = (vec![], true);
+            while more {
+                let (part, next) = self.places(id, all.len(), 100)?;
+                more = next && !part.is_empty();
+                all.extend(part);
+            }
+            let seen: Vec<(usize, &String)> = all.iter().enumerate().filter_map(|(k, u)| Some((k, u.as_ref()?))).collect();
+            let find = |(n, uri): (usize, &str)| seen.get(n).filter(|x| x.1 == uri).map(|x| x.0);
+            let (Some(x), Some(y)) = (find(from), find(to)) else { return Ok(false) };
+            (a, b) = (x, y);
+        }
+        // Jamais de « uris » ici : cette même adresse remplacerait alors toute la playlist.
+        let body = json!({"range_start": a, "insert_before": if b > a { b + 1 } else { b }, "range_length": 1});
+        self.call(Method::PUT, &format!("/playlists/{id}/items"), &[], Some(body)).map(|_| true)
+    }
+
     pub fn devices(&self) -> Res<Vec<Device>> {
         Ok(list(&self.get("/me/player/devices", &[])?["devices"], |d| {
             Some(Device { id: d["id"].as_str()?.into(), name: s(d, "name"), kind: s(d, "type"), active: d["is_active"].as_bool().unwrap_or(false) })
@@ -389,6 +417,31 @@ pub mod tests {
         let r = h.join().unwrap();
         assert!(r[0].starts_with("POST /playlists/p/items "));
         assert_eq!(r.iter().map(|r| r.matches("spotify:track:").count()).collect::<Vec<_>>(), [100, 30]);
+    }
+    #[test]
+    fn deplace_un_titre() {
+        const A: &str = r#"{"next":null,"items":[{"item":{"uri":"spotify:track:a","name":"A"}}]}"#;
+        const D: &str = r#"{"next":null,"items":[{"item":{"uri":"spotify:track:d","name":"D"}}]}"#;
+        // La playlist cache un élément disparu (null) avant « d ».
+        const ALL: &str = r#"{"next":null,"items":[{"item":{"uri":"spotify:track:a","name":"A"}},{"item":null},{"item":{"uri":"spotify:track:c","name":"C"}},{"item":{"uri":"spotify:track:d","name":"D"}}]}"#;
+        let body = |r: &str| serde_json::from_str::<Value>(r.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let (a, d) = ("spotify:track:a", "spotify:track:d");
+        let (api, h) = server(vec![("200 OK", "", A), ("200 OK", "", D), ("200 OK", "", "{}")]);
+        assert_eq!(api.move_item("p", (0, a), (3, d)), Ok(true));
+        let r = h.join().unwrap();
+        assert!(r[2].starts_with("PUT /playlists/p/items "));
+        assert_eq!(body(&r[2]), json!({"range_start": 0, "insert_before": 4, "range_length": 1}));
+        let (api, h) = server(vec![("200 OK", "", D), ("200 OK", "", A), ("200 OK", "", "{}")]);
+        assert_eq!(api.move_item("p", (3, d), (0, a)), Ok(true));
+        assert_eq!(body(&h.join().unwrap()[2])["insert_before"], 0);
+        // À l'écran, « d » est troisième ; chez Spotify, quatrième.
+        let (api, h) = server(vec![("200 OK", "", A), ("200 OK", "", ALL), ("200 OK", "", "{}")]);
+        assert_eq!(api.move_item("p", (2, d), (0, a)), Ok(true));
+        assert_eq!(body(&h.join().unwrap()[2]), json!({"range_start": 3, "insert_before": 0, "range_length": 1}));
+        // Modifiée ailleurs entre-temps : on ne touche à rien.
+        let (api, h) = server(vec![("200 OK", "", A), ("200 OK", "", ALL)]);
+        assert_eq!(api.move_item("p", (1, d), (0, a)), Ok(false));
+        assert!(h.join().unwrap().iter().all(|r| r.starts_with("GET ")));
     }
     #[test]
     fn enchaine_les_pages() {

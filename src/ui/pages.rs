@@ -191,7 +191,10 @@ pub fn library(app: &mut App, ui: &mut Ui) {
         });
     });
     let w = ui.available_width();
-    field(ui, &th, &mut app.library_filter, "Filtrer", icon::FUNNEL_SIMPLE, w, false);
+    let f = field(ui, &th, &mut app.library_filter, "Filtrer", icon::FUNNEL_SIMPLE, w, false);
+    if wished(ui.ctx(), "filtre-playlists") {
+        f.request_focus();
+    }
     ui.add_space(2.0);
     let f = deunicode::deunicode(app.library_filter.trim()).to_lowercase();
     let shown: Vec<usize> = (0..app.playlists.len()).filter(|&i| f.is_empty() || deunicode::deunicode(&app.playlists[i].name).to_lowercase().contains(&f)).collect();
@@ -450,7 +453,7 @@ fn quick(ui: &mut Ui, cx: &mut Cx, tracks: &[Track]) {
                 line(ui, Rect::from_min_size(tx.min + vec2(0.0, 19.0), vec2(tx.width(), 18.0)), &t.artist_line(), FontId::proportional(12.5), cx.th.text_dim.0);
                 ui.painter().text(pos2(rect.right() - 18.0, rect.center().y), Align2::CENTER_CENTER, icon::PLAY, FontId::new(16.0, fill()), cx.th.primary.0.gamma_multiply(h));
                 label_for(&resp, &format!("Lire {}", t.name));
-                resp.context_menu(|ui| super::tracks::menu(ui, cx, t, None));
+                resp.context_menu(|ui| super::tracks::menu(ui, cx, t, None, None));
                 if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                     let from = r * cols + k;
                     cx.act(Action::PlayTracks(tracks[from..].iter().filter(|t| t.playable).cloned().collect()));
@@ -633,7 +636,10 @@ fn draw(ui: &mut Ui, cx: &mut Cx, p: &mut Page, v: &View) {
     let album = matches!(p.head, Head::Album(_));
     if !album {
         ui.horizontal(|ui| {
-            field(ui, th, &mut p.list.filter, "Filtrer les titres", icon::FUNNEL_SIMPLE, 260.0, false);
+            let f = field(ui, th, &mut p.list.filter, "Filtrer les titres  (Ctrl+F)", icon::FUNNEL_SIMPLE, 260.0, false);
+            if wished(ui.ctx(), "filtre-titres") {
+                f.request_focus();
+            }
             if !p.list.filter.is_empty() && icon_btn(ui, th, icon::X, 28.0, false, "Effacer le filtre").clicked() {
                 p.list.filter.clear();
             }
@@ -641,7 +647,7 @@ fn draw(ui: &mut Ui, cx: &mut Cx, p: &mut Page, v: &View) {
     }
     let mut none = ListState::default();
     let st = if album { &mut none } else { &mut p.list };
-    list(ui, cx, &format!("{v:?}"), &p.tracks, st, Opts { from, show_album: !album, show_date: !album, editable, sortable: !album });
+    list(ui, cx, &format!("{v:?}"), &p.tracks, st, Opts { from, show_album: !album, show_date: !album, editable, sortable: !album, movable: !p.loading });
 }
 
 #[allow(clippy::too_many_arguments)]
