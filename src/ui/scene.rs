@@ -199,7 +199,8 @@ fn soft(th: &Theme) -> Color32 {
     mix(th.text_dim.0, th.text.0, 0.45)
 }
 /// Part du vinyle qui dépasse de la pochette, et son diamètre, par rapport à elle.
-const OUT: f32 = 0.42;
+/// Son centre est juste sur le bord de la pochette : il dépasse de la moitié.
+const OUT: f32 = DISC / 2.0;
 const DISC: f32 = 0.95;
 /// Bord et taille communs : tout suit la taille de l'écran.
 fn unit(all: Rect) -> f32 {
@@ -208,7 +209,7 @@ fn unit(all: Rect) -> f32 {
 /// Pochette et textes, centrés ensemble quelle que soit la longueur du titre.
 /// `v` : le vinyle prend un peu de place à gauche de la pochette.
 fn place(all: Rect, u: f32, text: Vec2, v: f32) -> (Rect, Rect) {
-    let side = (all.height() * 0.5).min(all.width() * 0.36) * (1.0 - 0.1 * v);
+    let side = (all.height() * egui::lerp(0.5..=0.48, v)).min(all.width() * egui::lerp(0.36..=0.34, v));
     let (gap, out) = (60.0 * u, side * OUT * v);
     let (left, y) = (all.center().x - (out + side + gap + text.x) / 2.0 + out, all.top() + all.height() * 0.42);
     let cover = Rect::from_min_size(pos2(left, y - side / 2.0), Vec2::splat(side));
@@ -225,9 +226,10 @@ fn place_words(all: Rect, u: f32, text: Vec2, v: f32) -> (Rect, Rect, Rect) {
     let words = Rect::from_min_max(pos2(cover.right() + gap, all.top() + 40.0 * u), pos2(cover.right() + gap + wide, all.bottom() - 185.0 * u));
     (cover, Rect::from_min_size(pos2(left, cover.bottom() + 24.0 * u), text), words)
 }
-/// Un vinyle dessiné : la rondelle du milieu porte les couleurs de la pochette, jamais son image, que
-/// Spotify demande de ne pas découper. La lumière reste en place, le disque tourne dessous.
-fn disc(ui: &Ui, c: egui::Pos2, r: f32, spin: f32, tones: [Color32; 3], hole: Color32) {
+/// Un vinyle dessiné, avec la pochette au milieu : ronde et tournante, comme Kyou l'a voulue, alors que
+/// Spotify demande de ne pas la découper. L'autre, à côté, reste entière. Sans image, la rondelle
+/// prend ses couleurs. La lumière reste en place, le disque tourne dessous.
+fn disc(ui: &Ui, c: egui::Pos2, r: f32, spin: f32, tones: [Color32; 3], hole: Color32, art: Option<egui::TextureId>) {
     let p = ui.painter();
     let at = |a: f32, r: f32| c + vec2(a.cos(), a.sin()) * r;
     let arc = |from: f32, to: f32, r: f32, w: f32, color: Color32| {
@@ -237,17 +239,17 @@ fn disc(ui: &Ui, c: egui::Pos2, r: f32, spin: f32, tones: [Color32; 3], hole: Co
     p.circle_filled(c, r, Color32::from_rgb(13, 13, 16));
     p.circle_stroke(c, r - 0.6, Stroke::new(1.2, Color32::from_white_alpha(34)));
     // Les sillons, avec un creux plus sombre entre deux morceaux.
-    let (inner, outer) = (r * 0.38, r * 0.965);
+    let (inner, outer) = (r * 0.42, r * 0.965);
     let step = (r * 0.013).max(2.2);
     for k in 0..((outer - inner) / step) as usize {
         let soft = [5, 9, 6, 12][k % 4];
         p.circle_stroke(c, outer - k as f32 * step, Stroke::new(1.0, Color32::from_white_alpha(soft)));
     }
-    for x in [0.52, 0.69, 0.83] {
+    for x in [0.55, 0.70, 0.83] {
         p.circle_stroke(c, r * x, Stroke::new((r * 0.009).max(1.5), Color32::from_rgb(6, 6, 8)));
     }
     // Des reflets gravés tournent avec lui : c'est ce qui fait voir le mouvement.
-    for (k, x) in [0.47, 0.60, 0.76, 0.90].into_iter().enumerate() {
+    for (k, x) in [0.49, 0.62, 0.76, 0.90].into_iter().enumerate() {
         let a = spin + k as f32 * 1.9;
         arc(a, a + 0.5 + 0.12 * k as f32, r * x, (r * 0.006).max(1.0), Color32::from_white_alpha(26));
         arc(a + 2.8, a + 3.1, r * x, (r * 0.006).max(1.0), Color32::from_white_alpha(18));
@@ -269,14 +271,30 @@ fn disc(ui: &Ui, c: egui::Pos2, r: f32, spin: f32, tones: [Color32; 3], hole: Co
         }
         p.add(m);
     }
-    // La rondelle : un fond, et deux arcs qui tournent.
-    let label = r * 0.33;
+    let label = r * 0.38;
     p.circle_filled(c, label, tones[0]);
-    let band = label * 0.24;
-    arc(spin, spin + 2.1, label * 0.76, band, tones[1]);
-    arc(spin + 3.3, spin + 4.6, label * 0.76, band, tones[2]);
-    p.circle_stroke(c, label, Stroke::new((r * 0.008).max(1.0), Color32::from_black_alpha(110)));
-    p.circle_stroke(c, label * 0.4, Stroke::new(1.0, Color32::from_black_alpha(70)));
+    if let Some(id) = art {
+        // Un éventail de triangles : l'image tourne avec eux.
+        const N: u32 = 96;
+        let mut m = egui::Mesh::with_texture(id);
+        let mut dot = |pos, uv| m.vertices.push(egui::epaint::Vertex { pos, uv, color: Color32::WHITE });
+        dot(c, pos2(0.5, 0.5));
+        for k in 0..N {
+            let a = k as f32 / N as f32 * TAU;
+            dot(at(spin + a, label), pos2(0.5 + a.cos() * 0.5, 0.5 + a.sin() * 0.5));
+        }
+        for k in 0..N {
+            m.add_triangle(0, k + 1, (k + 1) % N + 1);
+        }
+        p.add(m);
+    } else {
+        let band = label * 0.24;
+        arc(spin, spin + 2.1, label * 0.76, band, tones[1]);
+        arc(spin + 3.3, spin + 4.6, label * 0.76, band, tones[2]);
+    }
+    // Ce cerceau cache aussi le bord des triangles.
+    p.circle_stroke(c, label, Stroke::new((r * 0.014).max(2.0), Color32::from_rgb(9, 9, 11)));
+    p.circle_filled(c, (r * 0.034).max(3.2), Color32::from_black_alpha(120));
     p.circle_filled(c, (r * 0.026).max(2.5), hole);
 }
 fn between(e: f32, from: f32, to: f32) -> f32 {
@@ -488,7 +506,9 @@ fn slide(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, current): (f32, 
         let r = img.width() * DISC / 2.0;
         let c = pos2(egui::lerp(img.center().x..=img.left() - img.width() * OUT + r, v), img.center().y);
         ui.painter().add(egui::Shadow { offset: [0, (10.0 * u) as i8], blur: (34.0 * u).min(90.0) as u8, spread: 0, color: Color32::from_black_alpha((if th.dark { 110.0 } else { 60.0 } * v) as u8) }.as_shape(Rect::from_center_size(c, Vec2::splat(r * 2.0)), CornerRadius::same(255)));
-        disc(&ui, c, r, app.scene.spin, tints.map(|c| crest(th, c)), backdrop(th, tints[0]).0);
+        let sharp = t.cover.full.as_deref().and_then(|u| app.images.full(u));
+        let art = sharp.or_else(|| t.cover.large.as_deref().and_then(|u| app.images.get(u)));
+        disc(&ui, c, r, app.scene.spin, tints.map(|c| crest(th, c)), backdrop(th, tints[0]).0, art);
     }
     ui.painter().add(egui::Shadow { offset: [0, (14.0 * u) as i8], blur: (46.0 * u).min(120.0) as u8, spread: 0, color: Color32::from_black_alpha((if th.dark { 120.0 } else { 70.0 } * e) as u8) }.as_shape(img, rad));
     if let Some(t) = track {

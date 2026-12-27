@@ -35,6 +35,13 @@ Licence : GPL-3.0-or-later (imposée par `songrec-lib`, qui calcule l'empreinte 
 <!-- journal -->
 
 <details open>
+<summary><b>1.13.1</b> · 27 décembre 2026 · La pochette au centre du vinyle</summary>
+
+### Modifié
+- Le centre du vinyle porte la pochette, qui tourne avec lui. Son centre est juste sur le bord de l'album, donc on en voit la moitié
+
+</details>
+<details>
 <summary><b>1.13.0</b> · 27 décembre 2026 · Vinyle, vagues en rythme, bilan et paroles traduites</summary>
 
 ### Ajouté

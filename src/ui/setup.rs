@@ -533,7 +533,7 @@ fn full(app: &mut App, ui: &mut Ui, th: &Theme) {
     if toggle(ui, th, &mut app.cfg.vinyl, "Un disque qui tourne à côté de la pochette") {
         app.acts.push(Action::SaveConfig);
     }
-    dim(ui, th, "Il porte les couleurs de la pochette, tourne avec la musique et ralentit en pause.");
+    dim(ui, th, "Il porte la pochette en son centre, tourne avec la musique et ralentit en pause.");
     if crate::lyrics::BUILT {
         section(ui, "Paroles");
         if toggle(ui, th, &mut app.cfg.lyrics, "Montrer les paroles en plein écran") {
