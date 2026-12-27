@@ -233,6 +233,28 @@ pub fn main_color(img: &egui::ColorImage) -> Color32 {
     // Presque aucune couleur : la teinte trouvée ne serait que du bruit.
     if few < 0.004 { Color32::from_gray(90) } else { egui::ecolor::Hsva::new(h / w, s / w, v / w, 1.0).into() }
 }
+/// Trois couleurs d'une pochette, la dominante d'abord. S'il y en a moins, des nuances voisines complètent.
+pub fn palette(img: &egui::ColorImage) -> [Color32; 3] {
+    let main = main_color(img);
+    let first = egui::ecolor::Hsva::from(main);
+    let near = |h: f32, v: f32| egui::ecolor::Hsva::new((first.h + h).rem_euclid(1.0), first.s, (first.v * v).min(1.0), 1.0);
+    let mut out = [main, near(0.07, 1.25).into(), near(-0.07, 0.8).into()];
+    if first.s < 0.02 {
+        return out;
+    }
+    let mut bins = hues(img);
+    bins.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let (least, mut taken) = (bins[0].0 * 0.06, vec![first.h]);
+    for (w, s, h, v) in bins.into_iter().filter(|b| b.0 > 0.0 && b.0 >= least) {
+        let hue = h / w;
+        // Deux teintes voisines ne feraient qu'une seule couleur à l'écran.
+        if taken.len() < 3 && taken.iter().all(|t| { let d = (t - hue).abs(); d.min(1.0 - d) > 0.07 }) {
+            out[taken.len()] = egui::ecolor::Hsva::new(hue, s / w, v / w, 1.0).into();
+            taken.push(hue);
+        }
+    }
+    out
+}
 /// Construit un thème sombre à partir des couleurs les plus présentes d'une image.
 pub fn from_image(p: &Path) -> Result<Theme, String> {
     let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
@@ -438,6 +460,10 @@ mod tests {
         assert!(c.r() > 150 && c.b() < 90, "le rouge domine : {c:?}");
         let g = main_color(&img(|i| Color32::from_gray((i % 256) as u8)));
         assert_eq!((g.r(), g.g()), (g.b(), g.b()), "une photo en noir et blanc reste grise");
+        let two = palette(&img(|i| if i % 4 == 0 { Color32::from_rgb(20, 60, 200) } else { Color32::from_rgb(220, 40, 30) }));
+        assert!(two[0].r() > 150 && two[1].b() > 150 && two[1].r() < 90, "le bleu vient ensuite : {two:?}");
+        assert!(palette(&img(|_| Color32::from_rgb(200, 40, 40))).iter().all(|c| c.r() > c.b() && c.r() > 60), "une seule couleur : des nuances");
+        assert!(palette(&img(|_| Color32::BLACK)).iter().all(|c| c.r() == c.g() && c.g() == c.b()), "noir : rien d'inventé");
     }
     #[test]
     fn contraste_des_themes_fournis() {

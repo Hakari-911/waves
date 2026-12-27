@@ -7,15 +7,15 @@ use std::time::{Duration, Instant};
 type Queue = Arc<(Mutex<VecDeque<String>>, Condvar)>;
 enum Slot {
     Loading,
-    /// Texture, dernière image où elle a servi, couleur dominante.
-    Ready(TextureHandle, u64, Color32),
+    /// Texture, dernière image où elle a servi, couleurs principales.
+    Ready(TextureHandle, u64, [Color32; 3]),
     /// Nouvel essai après un moment : une coupure ne doit pas laisser un trou définitif.
     Failed(Instant),
 }
 pub struct Images {
     map: HashMap<String, Slot>,
     queue: Queue,
-    rx: mpsc::Receiver<(String, Option<(Color32, ColorImage)>)>,
+    rx: mpsc::Receiver<(String, Option<([Color32; 3], ColorImage)>)>,
     frame: u64,
 }
 const MAX: usize = 500;
@@ -47,7 +47,7 @@ impl Images {
                     }
                     let (plain, size) = url.strip_prefix(FULL).map_or((url.as_str(), 360), |u| (u, 1000));
                     let img = if let Some(seed) = plain.strip_prefix("demo:") { Some(crate::demo::cover(seed, if size > 360 { 640 } else { 160 })) } else { fetch(&http, plain, size) };
-                    let img = img.map(|i| (crate::theme::main_color(&i), i));
+                    let img = img.map(|i| (crate::theme::palette(&i), i));
                     if tx.send((url, img)).is_err() {
                         return;
                     }
@@ -90,9 +90,13 @@ impl Images {
     pub fn full(&mut self, url: &str) -> Option<egui::TextureId> {
         self.get(&format!("{FULL}{url}"))
     }
-    /// Couleur dominante d'une pochette déjà chargée.
-    pub fn tint(&self, url: &str) -> Option<Color32> {
+    /// Couleurs principales d'une pochette déjà chargée, la dominante d'abord.
+    pub fn tints(&self, url: &str) -> Option<[Color32; 3]> {
         if let Some(Slot::Ready(_, _, c)) = self.map.get(url) { Some(*c) } else { None }
+    }
+    /// La dominante seule.
+    pub fn tint(&self, url: &str) -> Option<Color32> {
+        self.tints(url).map(|t| t[0])
     }
     pub fn get(&mut self, url: &str) -> Option<egui::TextureId> {
         match self.map.get_mut(url) {

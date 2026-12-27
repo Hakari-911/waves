@@ -35,6 +35,18 @@ Licence : GPL-3.0-or-later (imposée par `songrec-lib`, qui calcule l'empreinte 
 <!-- journal -->
 
 <details open>
+<summary><b>1.7.0</b> · 27 décembre 2026 · Barre liquide et vagues d'album</summary>
+
+### Ajouté
+- Avec l'effet de verre, la barre d'icônes devient deux plaques de verre. Une goutte coule vers la page choisie : elle s'étire, grossit les icônes en passant, puis se tasse en arrivant
+- Une deuxième goutte, plus légère, suit la souris
+- Les mêmes gouttes dans la liste des playlists
+
+### Modifié
+- En plein écran et en veille, les trois vagues du bas et la barre d'avancement prennent les couleurs de la pochette, comme le fond, et changent en douceur d'un titre à l'autre
+
+</details>
+<details>
 <summary><b>1.6.0</b> · 27 décembre 2026 · Verre liquide</summary>
 
 ### Ajouté

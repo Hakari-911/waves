@@ -179,6 +179,86 @@ pub fn pane(ui: &Ui, th: &Theme, rect: Rect, rad: f32) -> Shape {
     Shape::Vec(vec![shadow, lens, rim_shape(&edge, 1.0 / ui.pixels_per_point(), g)])
 }
 
+/// Goutte de verre posée sur un élément. `lift` : 0 au repos ; 1 en plein mouvement, elle devient une loupe claire.
+pub fn drop_shape(ui: &Ui, th: &Theme, rect: Rect, rad: f32, lift: f32, alpha: f32) -> Shape {
+    let Some(f) = ui.data(|d| d.get_temp::<Field>(Field::id())).filter(|_| alpha > 0.0) else { return Shape::Noop };
+    let edge = outline(rect, rad, 14.0);
+    let deep = rad.min(rect.width() / 2.0).min(rect.height() / 2.0).min(13.0);
+    let body = egui::epaint::RectShape::filled(rect, CornerRadius::same(rad.min(255.0) as u8), th.selected.0.gamma_multiply(alpha * (1.0 - 0.45 * lift)));
+    let lens = bands(&edge, &[(0.0, 1.0), (0.4, 0.5), (1.0, 0.0)], |(p, n), (k, a): (f32, f32)| {
+        let seen = toward(f.at(*p - *n * 220.0 * (1.0 - k)), [255.0; 3], if th.dark { 0.30 } else { 0.6 });
+        (*p - *n * deep * k, color(seen, (0.35 + 0.35 * lift) * a * alpha * th.glass))
+    });
+    Shape::Vec(vec![body.into(), lens, rim_shape(&edge, 1.0 / ui.pixels_per_point(), (1.0 + 0.5 * lift) * alpha * th.glass)])
+}
+
+/// Goutte qui coule vers sa cible : le bord avant part vite, l'arrière le rattrape, et elle se tasse en arrivant.
+#[derive(Clone, Copy, Debug)]
+pub struct Drop {
+    pub top: f32,
+    pub bottom: f32,
+    speed: [f32; 2],
+    pass: u64,
+}
+impl Drop {
+    fn at(y: f32, tall: f32) -> Self {
+        Self { top: y, bottom: y + tall, speed: [0.0; 2], pass: 0 }
+    }
+    /// Allongement : 0 au repos, 1 à deux fois sa hauteur, négatif quand elle est tassée.
+    pub fn stretch(&self, tall: f32) -> f32 {
+        (self.bottom - self.top) / tall - 1.0
+    }
+    pub fn lift(&self) -> f32 {
+        ((self.speed[0].abs() + self.speed[1].abs()) / 1100.0).min(1.0)
+    }
+    /// Avance vers `y`. Faux une fois arrivée.
+    fn step(&mut self, y: f32, tall: f32, dt: f32) -> bool {
+        const PARTS: u32 = 8;
+        let dt = dt / PARTS as f32;
+        for _ in 0..PARTS {
+            let down = y + tall / 2.0 > (self.top + self.bottom) / 2.0;
+            for (k, (edge, to)) in [(&mut self.top, y), (&mut self.bottom, y + tall)].into_iter().enumerate() {
+                // Raideur et amorti : devant, vif avec un léger rebond ; derrière, plus lent.
+                let (w, z) = if down == (k == 1) { (27.0, 0.68) } else { (17.0, 0.80) };
+                self.speed[k] += (w * w * (to - *edge) - 2.0 * z * w * self.speed[k]) * dt;
+                *edge += self.speed[k] * dt;
+                // Même lancée de loin, elle ne sort pas de sa plaque : elle bute et se tasse.
+                let past = if down { *edge - to } else { to - *edge };
+                if past > 4.0 {
+                    (*edge, self.speed[k]) = (if down { to + 4.0 } else { to - 4.0 }, 0.0);
+                }
+            }
+            // Ni trop longue sur un grand trajet, ni écrasée à l'arrivée.
+            let len = (self.bottom - self.top).clamp(tall * 0.78, tall * 2.7);
+            if down { self.top = self.bottom - len } else { self.bottom = self.top + len }
+        }
+        let still = (self.top - y).abs() + (self.bottom - y - tall).abs() < 0.4 && self.speed[0].abs() + self.speed[1].abs() < 6.0;
+        if still {
+            *self = Self { pass: self.pass, ..Self::at(y, tall) };
+        }
+        !still
+    }
+}
+/// Fait couler la goutte `id`. Sans cible, elle reste où elle est ; `fresh` la pose directement.
+pub fn flow(ctx: &egui::Context, id: egui::Id, to: Option<f32>, tall: f32, fresh: bool) -> Option<Drop> {
+    let (s, pass) = (fx::speed(ctx), ctx.cumulative_pass_nr());
+    let old = ctx.data(|d| d.get_temp::<Drop>(id));
+    let mut d = match (old, to) {
+        // Un élément qui revient à l'écran se place directement.
+        (Some(d), Some(y)) if fresh || s <= 0.0 || pass.saturating_sub(d.pass) > 2 => Drop { pass: d.pass, ..Drop::at(y, tall) },
+        (Some(d), _) => d,
+        (None, y) => Drop::at(y?, tall),
+    };
+    if let Some(y) = to {
+        if d.pass != pass && d.step(y, tall, ctx.input(|i| i.stable_dt).min(0.034) / s.max(0.05)) {
+            ctx.request_repaint();
+        }
+    }
+    d.pass = pass;
+    ctx.data_mut(|m| m.insert_temp(id, d));
+    Some(d)
+}
+
 /// Couleur vue à travers `top` posé sur `under`.
 #[cfg(test)]
 pub fn over(under: Color32, top: Color32) -> Color32 {
@@ -200,6 +280,26 @@ mod tests {
             // Aucun trou : deux voisins ne sont jamais plus loin que le pas demandé.
             let far = (0..o.len()).map(|i| o[i].0.distance(o[(i + 1) % o.len()].0)).fold(0.0, f32::max);
             assert!(far <= 36.5, "arrondi {rad} : {far}");
+        }
+    }
+    #[test]
+    fn la_goutte_coule_puis_se_pose() {
+        for (from, to) in [(0.0, 48.0), (0.0, 520.0), (520.0, 48.0)] {
+            let (mut d, mut longest, mut frames, mut past) = (Drop::at(from, 40.0), 0f32, 0, 0f32);
+            while d.step(to, 40.0, 1.0 / 60.0) {
+                (longest, frames) = (longest.max(d.stretch(40.0)), frames + 1);
+                past = past.max(if to > from { d.top - to } else { to - d.top });
+                assert!(d.bottom - d.top >= 31.0 && d.bottom - d.top <= 108.1 && frames < 120);
+            }
+            assert_eq!((d.top, d.bottom, d.lift()), (to, to + 40.0, 0.0));
+            assert!(longest > 0.15 && past < 8.0 && (15..75).contains(&frames), "{from} vers {to} : {longest:.2} {past:.1} {frames}");
+        }
+        // Une nouvelle cible en route : pas de saut.
+        let mut d = Drop::at(0.0, 40.0);
+        for i in 0..60 {
+            let before = d;
+            d.step(if i < 6 { 300.0 } else { 0.0 }, 40.0, 1.0 / 60.0);
+            assert!((d.top - before.top).abs() < 90.0);
         }
     }
     /// Le verre laisse passer les couleurs : les textes doivent rester lisibles partout, à tout moment.

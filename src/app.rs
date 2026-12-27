@@ -3583,6 +3583,9 @@ mod capture {
                 (27, 20) => at(760.0, 772.0, None),
                 (28, 3) => at(700.0, 450.0, None),
                 (26, 60) => at(200.0, 338.0, Some(false)),
+                (30, 9) => at(30.0, 178.0, None),
+                (30, 24) => at(30.0, 272.0, None),
+                (30, 60) => at(700.0, 400.0, None),
                 _ => {}
             }
         }
@@ -3593,7 +3596,7 @@ mod capture {
                 self.capture.step = n;
             }
             self.capture.frames += 1;
-            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "connexion"];
+            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "liquide", "connexion"];
             let Some(name) = names.get(self.capture.step) else { return ctx.send_viewport_cmd(egui::ViewportCommand::Close) };
             if self.capture.frames == 1 {
                 match *name {
@@ -3644,6 +3647,7 @@ mod capture {
                         self.go(View::Search);
                     }
                     "pause" => self.now.playing = false,
+                    "liquide" => self.go(View::Home),
                     "galerie" => {
                         self.go(View::Themes);
                         self.editor.tab = 2;
@@ -3656,18 +3660,38 @@ mod capture {
                     }
                 }
             }
-            if self.capture.frames == 69 {
+            let len = if *name == "liquide" { 200 } else { 70 };
+            if *name == "liquide" {
+                // La barre seule, image par image : voisin, long trajet, puis une playlist.
+                match self.capture.frames {
+                    42 => self.go(View::Search),
+                    75 => self.go(View::Settings),
+                    130 => self.go(View::Playlist("demo0".into())),
+                    155 => self.go(View::Playlist("demo3".into())),
+                    _ => {}
+                }
+                let f = self.capture.frames;
+                if (6..190).contains(&f) && f % 3 == 0 {
+                    let path = dir.join(format!("film-{f:03}.png"));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img: Arc<egui::ColorImage>| {
+                        let w = img.width().min(img.height() * 330 / 831);
+                        let raw: Vec<u8> = (0..img.height()).flat_map(|y| img.pixels()[y * img.width()..][..w].iter().flat_map(|c| c.to_array())).collect();
+                        let _ = image::save_buffer(path, &raw, w as u32, img.height() as u32, image::ColorType::Rgba8);
+                    })));
+                }
+            }
+            if self.capture.frames == len - 1 {
                 println!("ordre={:?}", self.playlists.iter().take(5).map(|p| p.name.as_str()).collect::<Vec<_>>());
                 println!("{name}: concentration={} position={} volume={} theme={} page={:?}", self.playlists.get(1).map_or(0, |p| p.total), clock(self.now.position()), self.now.volume, self.cfg.theme, self.view);
             }
-            if self.capture.frames == 70 {
+            if self.capture.frames == len {
                 let path = dir.join(format!("{:02}-{name}.png", self.capture.step));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img: Arc<egui::ColorImage>| {
                     let raw: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
                     let _ = image::save_buffer(path, &raw, img.resolution()[0] as u32, img.resolution()[1] as u32, image::ColorType::Rgba8);
                 })));
             }
-            if self.capture.frames == 76 {
+            if self.capture.frames == len + 6 {
                 self.capture.frames = 0;
                 self.capture.step += 1;
             }

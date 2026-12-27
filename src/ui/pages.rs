@@ -51,22 +51,36 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
     });
 }
 
+/// Une icône de la barre : sa place, à dessiner une fois la goutte de verre posée.
+struct Spot {
+    shape: egui::layers::ShapeIdx,
+    rect: Rect,
+    ic: &'static str,
+    on: bool,
+    hovered: bool,
+    scale: f32,
+}
 pub fn rail(app: &mut App, ui: &mut Ui) {
     let th = app.th.clone();
-    // Une seule pastille, qui glisse d'une page à l'autre.
-    let (under, mut open) = (ui.painter().add(egui::Shape::Noop), None);
-    let mut item = |ui: &mut Ui, ic: &str, tip: &str, v: View| {
+    let glass = th.glass > 0.0;
+    // Dessous, dans l'ordre : les plaques de verre, la goutte du survol, la pastille de la page ouverte.
+    let [plates, ghost, under] = std::array::from_fn(|_| ui.painter().add(egui::Shape::Noop));
+    let mut spots: Vec<Spot> = vec![];
+    let mut item = |ui: &mut Ui, ic: &'static str, tip: &str, v: View| {
         let on = app.view == v;
         let (rect, r) = ui.allocate_exact_size(vec2(60.0, 46.0), Sense::click());
-        let (t, h) = (ui.ctx().animate_bool(r.id.with("ouvert"), on), hover_t(ui, &r));
         let sq = Rect::from_center_size(rect.center(), Vec2::splat(40.0));
-        if on {
-            open = Some(sq);
-        } else {
-            ui.painter().rect_filled(sq, th.rad(), th.hover.0.gamma_multiply(h));
+        let (t, h) = (ui.ctx().animate_bool(r.id.with("ouvert"), on), hover_t(ui, &r));
+        if !glass {
+            if !on {
+                ui.painter().rect_filled(sq, th.rad(), th.hover.0.gamma_multiply(h));
+            }
+            let c = mix(mix(th.text_dim.0, th.text.0, h), Theme::on(th.primary.0), t);
+            ui.painter().text(sq.center(), Align2::CENTER_CENTER, ic, FontId::new(21.0, if on { fill() } else { egui::FontFamily::Proportional }), c);
         }
-        let c = mix(mix(th.text_dim.0, th.text.0, h), Theme::on(th.primary.0), t);
-        ui.painter().text(sq.center(), Align2::CENTER_CENTER, ic, FontId::new(21.0, if on { fill() } else { egui::FontFamily::Proportional }), c);
+        let press = ui.ctx().animate_bool(r.id.with("presse"), r.is_pointer_button_down_on());
+        let pop = fx::progress(ui.ctx(), r.id.with("clic"), 0.45).map_or(0.0, |(k, _)| fx::bump(k));
+        spots.push(Spot { shape: ui.painter().add(egui::Shape::Noop), rect: sq, ic, on, hovered: r.hovered() || r.has_focus(), scale: 1.0 - 0.14 * press + 0.16 * pop });
         focus_ring(ui, &r, sq, th.rad(), &th);
         label_for(&r, tip);
         if v == View::Liked {
@@ -80,11 +94,15 @@ pub fn rail(app: &mut App, ui: &mut Ui) {
                 fx::plus(ui, sq.right_top() + vec2(2.0, 6.0), k, n, th.alternate.0);
             }
         }
+        let id = r.id;
         if r.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip).clicked() {
+            fx::start(ui.ctx(), id.with("clic"), 0);
             app.acts.push(Action::Go(v));
         }
     };
+    let edge = if glass { 1.0 } else { 0.0 };
     ui.spacing_mut().item_spacing.y = 2.0;
+    ui.add_space(edge);
     item(ui, icon::HOUSE, "Accueil", View::Home);
     item(ui, icon::MAGNIFYING_GLASS, "Recherche", View::Search);
     item(ui, icon::HEART, "Titres likés", View::Liked);
@@ -93,18 +111,66 @@ pub fn rail(app: &mut App, ui: &mut Ui) {
     item(ui, icon::FILM_STRIP, "Musiques d'une vidéo", View::Video);
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add_space(edge);
         item(ui, icon::GEAR_SIX, "Paramètres", View::Settings);
         item(ui, icon::PALETTE, "Thèmes", View::Themes);
     });
-    let (id, ctx) = (egui::Id::unique("rail-pastille"), ui.ctx());
-    let y = match open {
-        Some(sq) => Some(fx::glide(ctx, id, sq.top(), 16.0)),
-        None => fx::hold(ctx, id),
-    };
+    let (id, ctx) = (egui::Id::unique("rail-pastille"), ui.ctx().clone());
+    let open = spots.iter().find(|s| s.on).map(|s| s.rect);
     let a = ctx.animate_bool(id.with("visible"), open.is_some());
+    if glass {
+        return liquid(ui, &th, id, a, &spots, [plates, ghost, under]);
+    }
+    let y = match open {
+        Some(sq) => Some(fx::glide(&ctx, id, sq.top(), 16.0)),
+        None => fx::hold(&ctx, id),
+    };
     if let Some(y) = y.filter(|_| a > 0.0) {
         let pill = Rect::from_min_size(pos2(ui.max_rect().left() + 10.0, y), Vec2::splat(40.0));
         ui.painter().set(under, egui::epaint::RectShape::filled(pill, th.rad(), th.primary.0.gamma_multiply(a)));
+    }
+}
+/// Barre en verre : deux plaques en pilule, une goutte qui coule vers la page ouverte, une autre sous la souris.
+fn liquid(ui: &Ui, th: &Theme, id: egui::Id, a: f32, spots: &[Spot], [plates, ghost, under]: [egui::layers::ShapeIdx; 3]) {
+    const TALL: f32 = 40.0;
+    let ctx = ui.ctx();
+    let plate = |l: &[Spot]| {
+        let r = l.iter().fold(Rect::NOTHING, |r, s| r.union(s.rect)).expand(4.0);
+        egui::Shape::Vec(vec![egui::epaint::RectShape::filled(r, CornerRadius::same(24), th.panel.0).into(), glass::pane(ui, th, r, 24.0)])
+    };
+    let (up, down) = spots.split_at(6);
+    ui.painter().set(plates, egui::Shape::Vec(vec![plate(up), plate(down)]));
+
+    let x = spots[0].rect.center().x;
+    let shape = |d: glass::Drop, alpha: f32| {
+        // Le même volume : plus elle s'allonge, plus elle est fine ; tassée, elle s'élargit.
+        let s = d.stretch(TALL).clamp(-0.3, 1.0);
+        let w = TALL * (1.0 - if s > 0.0 { 0.24 } else { 0.5 } * s);
+        let r = Rect::from_x_y_ranges(x - w / 2.0..=x + w / 2.0, d.top..=d.bottom);
+        (r, glass::drop_shape(ui, th, r, w / 2.0, d.lift(), alpha))
+    };
+    let over = spots.iter().find(|s| s.hovered && !s.on).map(|s| s.rect.top());
+    let g = ctx.animate_bool_with_time(id.with("survol"), over.is_some(), 0.16 * th.animation);
+    let gone = ctx.data(|d| d.get_temp::<f32>(id.with("efface"))).unwrap_or(0.0) <= 0.0;
+    ctx.data_mut(|d| d.insert_temp(id.with("efface"), g));
+    if let Some(d) = glass::flow(ctx, id.with("goutte-survol"), over, TALL, gone).filter(|_| g > 0.0) {
+        ui.painter().set(ghost, shape(d, 0.5 * g).1);
+    }
+    let main = glass::flow(ctx, id.with("goutte"), spots.iter().find(|s| s.on).map(|s| s.rect.top()), TALL, false).filter(|_| a > 0.0);
+    let (rect, lift) = main.map_or((Rect::NOTHING, 0.0), |d| {
+        let (r, s) = shape(d, a);
+        ui.painter().set(under, s);
+        (r, d.lift())
+    });
+    for s in spots {
+        // La couleur suit la goutte : une icône s'allume quand elle passe dessous, et grossit comme sous une loupe.
+        let k = ((rect.bottom().min(s.rect.bottom()) - rect.top().max(s.rect.top())) / TALL).clamp(0.0, 1.0) * a;
+        let h = ctx.animate_bool_responsive(id.with(("icone", s.ic)), s.hovered);
+        let c = mix(mix(th.text_dim.0, th.text.0, h), th.primary.0, k);
+        let size = 21.0 * s.scale * (1.0 + 0.05 * h + 0.24 * lift * k);
+        let font = FontId::new((size * 2.0).round() / 2.0, if k > 0.5 { fill() } else { egui::FontFamily::Proportional });
+        let text = ui.painter().layout_no_wrap(s.ic.into(), font, c);
+        ui.painter().set(s.shape, egui::epaint::TextShape::new(s.rect.center() - text.size() / 2.0, text, c));
     }
 }
 
@@ -176,6 +242,9 @@ pub fn library(app: &mut App, ui: &mut Ui) {
                 }
             }
         }
+        let glassy = th.glass > 0.0;
+        let drops: [_; 2] = std::array::from_fn(|_| ui.painter().add(egui::Shape::Noop));
+        let (left, width, mut over) = (ui.max_rect().left(), ui.available_width(), None);
         for i in range {
             let p = &app.playlists[order[i]];
             let v = View::Playlist(p.id.clone());
@@ -194,7 +263,11 @@ pub fn library(app: &mut App, ui: &mut Ui) {
             }
             let h = ctx.animate_bool_responsive(ui.scope_id().with(("playlist", &p.id)), r.hovered() || r.has_focus());
             let t = ctx.animate_bool(ui.scope_id().with(("ouverte", &p.id)), on);
-            ui.painter().rect_filled(rect, th.rad(), mix(th.hover.0.gamma_multiply(h), th.selected.0, t));
+            if !glassy {
+                ui.painter().rect_filled(rect, th.rad(), mix(th.hover.0.gamma_multiply(h), th.selected.0, t));
+            } else if !on && (r.hovered() || r.has_focus()) {
+                over = Some(i as f32 * STEP);
+            }
             let img = Rect::from_min_size(rect.min + vec2(6.0, 6.0), Vec2::splat(40.0));
             cover(ui, &mut app.images, &th, p.cover.small.as_deref(), img, false, icon::PLAYLIST);
             let playing = app.now.context.as_deref() == Some(p.uri.as_str());
@@ -251,6 +324,22 @@ pub fn library(app: &mut App, ui: &mut Ui) {
                     }
                 }
             });
+        }
+        if glassy {
+            // Les mêmes gouttes que dans la barre d'icônes, à la taille d'une ligne.
+            let id = egui::Id::unique("goutte-playlists");
+            let open = order.iter().position(|&i| app.view == View::Playlist(app.playlists[i].id.clone())).map(|k| k as f32 * STEP);
+            for (shape, name, to, full) in [(drops[0], "survol", over, 0.5), (drops[1], "ouverte", open, 1.0)] {
+                let id = id.with(name);
+                let gone = ctx.data(|d| d.get_temp::<f32>(id.with("efface"))).unwrap_or(0.0) <= 0.0;
+                let k = ctx.animate_bool_with_time(id.with("visible"), to.is_some(), 0.16 * th.animation);
+                ctx.data_mut(|d| d.insert_temp(id.with("efface"), k));
+                if let Some(d) = glass::flow(&ctx, id, to, 52.0, gone).filter(|_| k > 0.0) {
+                    let slim = 7.0 * d.stretch(52.0).clamp(-0.3, 1.0);
+                    let r = Rect::from_x_y_ranges(left + slim.max(0.0)..=left + width - slim.max(0.0), top + d.top..=top + d.bottom);
+                    ui.painter().set(shape, glass::drop_shape(ui, &th, r, th.radius, d.lift(), full * k));
+                }
+            }
         }
     });
 }

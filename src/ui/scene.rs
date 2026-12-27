@@ -173,6 +173,23 @@ fn backdrop(th: &Theme, tint: Color32) -> (Color32, Color32) {
     let c: Color32 = if th.dark { Hsva::new(h.h, h.s.min(0.85), h.v.clamp(0.03, 0.09), 1.0) } else { Hsva::new(h.h, h.s * 0.3, 0.9, 1.0) }.into();
     (mix(th.bg.0, c, 0.8), mix(th.bg.0, c, 0.15))
 }
+/// Couleur d'une vague : celle de la pochette, assez vive pour se détacher du fond, qui en est une version sombre.
+fn crest(th: &Theme, tint: Color32) -> Color32 {
+    let h = Hsva::from(tint);
+    // Une pochette grise garde des vagues grises ; dès qu'elle a une couleur, celle-ci est franche.
+    let s = h.s + (h.s.max(0.72) - h.s) * ((h.s - 0.06) / 0.2).clamp(0.0, 1.0);
+    let c = egui::Rgba::from(Hsva::new(h.h, s.min(0.92), if th.dark { h.v.clamp(0.36, 0.75) } else { h.v.clamp(0.34, 0.6) }, 1.0));
+    let light = 0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b();
+    // Un jaune éclaire bien plus qu'un bleu : chacun est ramené à un éclat qui laisse lire les textes posés dessus.
+    if th.dark {
+        let k = (0.23 / light).min(1.0);
+        egui::Rgba::from_rgb(c.r() * k, c.g() * k, c.b() * k)
+    } else {
+        let k = ((0.24 - light) / (1.0 - light)).max(0.0);
+        egui::Rgba::from_rgb(c.r() + (1.0 - c.r()) * k, c.g() + (1.0 - c.g()) * k, c.b() + (1.0 - c.b()) * k)
+    }
+    .into()
+}
 /// Texte secondaire, renforcé car le fond n'est pas celui du thème.
 fn soft(th: &Theme) -> Color32 {
     mix(th.text_dim.0, th.text.0, 0.45)
@@ -205,12 +222,16 @@ fn between(e: f32, from: f32, to: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Force de chaque vague, de la plus lointaine à la plus proche.
+fn foam(th: &Theme) -> [f32; 3] {
+    if th.dark { [0.20, 0.25, 0.30] } else { [0.12, 0.15, 0.19] }
+}
 /// Trois vagues qui passent lentement en bas ; elles se calment en pause.
-fn sea(ui: &Ui, all: Rect, u: f32, th: &Theme, phase: f32, calm: f32) {
-    let strong = if th.dark { 1.0 } else { 1.5 };
-    // Hauteur, amplitude, longueur, vitesse, force.
-    for (i, (base, amp, len, speed, alpha, color)) in [(0.27, 26.0, 1150.0, 0.34, 0.10, th.secondary.0), (0.20, 22.0, 860.0, -0.46, 0.13, th.primary.0), (0.13, 18.0, 640.0, 0.62, 0.16, th.secondary.0)].into_iter().enumerate() {
+fn sea(ui: &Ui, all: Rect, u: f32, th: &Theme, tones: [Color32; 3], phase: f32, calm: f32) {
+    // Hauteur, amplitude, longueur, vitesse. La couleur dominante est devant, là où elle se voit le mieux.
+    for (i, (base, amp, len, speed)) in [(0.27, 26.0, 1150.0, 0.34), (0.20, 22.0, 860.0, -0.46), (0.13, 18.0, 640.0, 0.62)].into_iter().enumerate() {
         let amp = amp * u * (0.3 + 0.7 * calm);
+        let (color, alpha) = (tones[2 - i], foam(th)[i]);
         let steps = 140;
         let top: Vec<_> = (0..=steps)
             .map(|k| {
@@ -219,7 +240,7 @@ fn sea(ui: &Ui, all: Rect, u: f32, th: &Theme, phase: f32, calm: f32) {
                 pos2(x, all.bottom() - all.height() * base + ((a + phase * speed).sin() + 0.35 * (a * 1.7 - phase * speed * 0.7).sin()) * amp)
             })
             .collect();
-        let (hi, lo) = (color.gamma_multiply(alpha * strong), color.gamma_multiply(alpha * strong * 0.25));
+        let (hi, lo) = (color.gamma_multiply(alpha), color.gamma_multiply(alpha * 0.25));
         let mut m = egui::Mesh::default();
         for p in &top {
             m.colored_vertex(*p, hi);
@@ -229,7 +250,7 @@ fn sea(ui: &Ui, all: Rect, u: f32, th: &Theme, phase: f32, calm: f32) {
             m.add_triangle(k, k + 1, k + 2);
         }
         ui.painter().add(m);
-        ui.painter().line(top, Stroke::new(1.5, color.gamma_multiply(alpha * strong * 1.6)));
+        ui.painter().line(top, Stroke::new(1.5, color.gamma_multiply(alpha * 1.7)));
     }
 }
 
@@ -270,9 +291,14 @@ pub fn show(app: &mut App, root: &mut Ui) {
 
     // Fond : la couleur de la pochette, qui glisse d'un titre à l'autre.
     let track = app.now.track.clone();
-    let tint = track.as_ref().and_then(|t| t.cover.large.as_deref()).and_then(|u| app.images.tint(u)).unwrap_or(th.primary.0);
-    let slow = |n: &str, v: u8| ctx.animate_value_with_time(ui.scope_id().with(n), v as f32, 0.9 * th.animation) as u8;
-    let (a, b) = backdrop(&th, Color32::from_rgb(slow("r", tint.r()), slow("g", tint.g()), slow("b", tint.b())));
+    let tints = track.as_ref().and_then(|t| t.cover.large.as_deref()).and_then(|u| app.images.tints(u)).unwrap_or([th.primary.0, th.secondary.0, th.primary.0]);
+    let slow = |n: usize, c: Color32| {
+        let [r, g, b] = std::array::from_fn(|k| ctx.animate_value_with_time(ui.scope_id().with(("teinte", n, k)), c[k] as f32, 0.9 * th.animation) as u8);
+        Color32::from_rgb(r, g, b)
+    };
+    let (a, b) = backdrop(&th, slow(0, tints[0]));
+    // Les vagues suivent la pochette comme le fond, et passent en douceur aux couleurs du titre suivant.
+    let tones = [slow(1, crest(&th, tints[0])), slow(2, crest(&th, tints[1])), slow(3, crest(&th, tints[2]))];
     let veil = between(e, 0.0, 0.7);
     let calm = ctx.animate_bool_with_time(ui.scope_id().with("calme"), playing, 1.2 * th.animation);
     ui.scope(|ui| {
@@ -284,7 +310,7 @@ pub fn show(app: &mut App, root: &mut Ui) {
         m.add_triangle(0, 1, 2);
         m.add_triangle(0, 2, 3);
         ui.painter().add(m);
-        sea(ui, all, u, &th, app.scene.phase, calm);
+        sea(ui, all, u, &th, tones, app.scene.phase, calm);
     });
     if calm > 0.0 && th.animation > 0.0 {
         app.scene.phase += ctx.input(|i| i.stable_dt).min(0.05) * calm;
@@ -333,7 +359,9 @@ pub fn show(app: &mut App, root: &mut Ui) {
     let y = all.bottom() - 148.0 * u;
     let mut low = ui.new_child(egui::UiBuilder::new().id_salt("bas").max_rect(all));
     low.set_opacity(show);
-    player::timeline(app, &mut low, &th, pos2(all.center().x, y), (all.width() * 0.72).min(1500.0 * u), (14.0 * u).round(), soft(&th), true);
+    let mut line = th.clone();
+    (line.primary.0, line.secondary.0) = (tones[0], tones[1]);
+    player::timeline(app, &mut low, &line, pos2(all.center().x, y), (all.width() * 0.72).min(1500.0 * u), (14.0 * u).round(), soft(&th), true);
 
     if c * show > 0.01 {
         low.multiply_opacity(c);
@@ -643,6 +671,15 @@ mod tests {
                     let (a, _) = backdrop(&t, Hsva::new(i as f32 / 48.0, s, v, 1.0).into());
                     assert!(ratio(t.text.0, a) >= 7.0, "{} : titre {:.1}", t.name, ratio(t.text.0, a));
                     assert!(ratio(soft(&t), a) >= 4.5, "{} : artiste {:.1}", t.name, ratio(soft(&t), a));
+                    // En bas, les trois vagues se superposent sous « Ensuite » et les durées.
+                    let tint: Color32 = Hsva::new(i as f32 / 48.0, s, v, 1.0).into();
+                    let (a, b) = backdrop(&t, tint);
+                    // Part de chaque vague à la hauteur des durées, puis de « Ensuite ».
+                    for part in [[0.70, 0.85, 0.0], [0.48, 0.55, 0.71]] {
+                        let c = (0..3).fold(mix(a, b, 0.5), |c, k| glass::over(c, crest(&t, tint).gamma_multiply(foam(&t)[k] * part[k])));
+                        let (big, small) = (ratio(t.text.0, c), ratio(soft(&t), c));
+                        assert!(big >= 6.0 && small >= 4.5, "{} : sur les vagues {big:.1} {small:.1}", t.name);
+                    }
                 }
             }
         }

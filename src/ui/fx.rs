@@ -19,7 +19,7 @@ fn speed_id() -> Id {
 pub fn set_speed(ctx: &Context, s: f32) {
     ctx.data_mut(|d| d.insert_temp(speed_id(), s));
 }
-fn speed(ctx: &Context) -> f32 {
+pub fn speed(ctx: &Context) -> f32 {
     ctx.data(|d| d.get_temp(speed_id())).unwrap_or(1.0)
 }
 pub fn key(k: impl std::hash::Hash + std::fmt::Debug) -> Id {
