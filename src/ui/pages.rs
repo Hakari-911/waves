@@ -6,11 +6,24 @@ use crate::cx;
 
 pub fn top_bar(app: &mut App, ui: &mut Ui) {
     let th = app.th.clone();
-    ui.horizontal(|ui| {
+    // Sans barre au-dessus, celle-ci la remplace : on la tient pour déplacer la fenêtre.
+    let window = ui.ctx().viewport_rect();
+    let whole = Rect::from_min_max(window.min, pos2(window.right(), ui.max_rect().top() + 46.0));
+    if titlebar::place(app) != crate::config::BarPlace::Above {
+        titlebar::grip(app, ui, whole);
+    }
+    if titlebar::place(app) == crate::config::BarPlace::Merged {
+        titlebar::merged(app, ui, whole);
+    }
+    let (left, right) = titlebar::merged_room(app, ui.ctx());
+    let mut free = ui.max_rect();
+    // La marge du panneau compte déjà pour une partie de cette place.
+    (free.min.x, free.max.x) = (free.min.x + (left - 6.0).max(0.0), free.max.x - (right - 4.0).max(0.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(free).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         ui.set_height(38.0);
         let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
         logo(ui, r.center(), 30.0);
-        ui.label(egui::RichText::new("Waves").font(FontId::new(19.0, semi())));
+        ui.add(egui::Label::new(egui::RichText::new("Waves").font(FontId::new(19.0, semi()))).selectable(false));
         if app.demo {
             let (r, _) = ui.allocate_exact_size(vec2(52.0, 22.0), Sense::hover());
             ui.painter().rect_stroke(r, 11, Stroke::new(1.0, th.tertiary.0.gamma_multiply(0.7)), StrokeKind::Inside);
@@ -141,22 +154,23 @@ fn liquid(ui: &Ui, th: &Theme, id: egui::Id, a: f32, spots: &[Spot], [plates, gh
     let (up, down) = spots.split_at(6);
     ui.painter().set(plates, egui::Shape::Vec(vec![plate(up), plate(down)]));
 
-    let x = spots[0].rect.center().x;
+    // Les places se comptent depuis le haut de la barre : si toute la colonne bouge, la goutte la suit d'un bloc.
+    let (x, base) = (spots[0].rect.center().x, spots[0].rect.top());
     let shape = |d: glass::Drop, alpha: f32| {
         // Le même volume : plus elle s'allonge, plus elle est fine ; tassée, elle s'élargit.
         let s = d.stretch(TALL).clamp(-0.3, 1.0);
         let w = TALL * (1.0 - if s > 0.0 { 0.24 } else { 0.5 } * s);
-        let r = Rect::from_x_y_ranges(x - w / 2.0..=x + w / 2.0, d.top..=d.bottom);
+        let r = Rect::from_x_y_ranges(x - w / 2.0..=x + w / 2.0, base + d.top..=base + d.bottom);
         (r, glass::drop_shape(ui, th, r, w / 2.0, d.lift(), alpha))
     };
-    let over = spots.iter().find(|s| s.hovered && !s.on).map(|s| s.rect.top());
+    let over = spots.iter().find(|s| s.hovered && !s.on).map(|s| s.rect.top() - base);
     let g = ctx.animate_bool_with_time(id.with("survol"), over.is_some(), 0.16 * th.animation);
     let gone = ctx.data(|d| d.get_temp::<f32>(id.with("efface"))).unwrap_or(0.0) <= 0.0;
     ctx.data_mut(|d| d.insert_temp(id.with("efface"), g));
     if let Some(d) = glass::flow(ctx, id.with("goutte-survol"), over, TALL, gone).filter(|_| g > 0.0) {
         ui.painter().set(ghost, shape(d, 0.5 * g).1);
     }
-    let main = glass::flow(ctx, id.with("goutte"), spots.iter().find(|s| s.on).map(|s| s.rect.top()), TALL, false).filter(|_| a > 0.0);
+    let main = glass::flow(ctx, id.with("goutte"), spots.iter().find(|s| s.on).map(|s| s.rect.top() - base), TALL, false).filter(|_| a > 0.0);
     let (rect, lift) = main.map_or((Rect::NOTHING, 0.0), |d| {
         let (r, s) = shape(d, a);
         ui.painter().set(under, s);

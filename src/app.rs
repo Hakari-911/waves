@@ -3767,8 +3767,7 @@ impl eframe::App for App {
         // Une fois la vue plein écran en place, l'app dessous n'est plus dessinée.
         let covered = self.scene.shown() >= 1.0;
         if !covered {
-            ui::titlebar::show(self, root);
-            self.background(root);
+            ui::titlebar::show(self, root, |app, ui| app.background(ui));
         }
         // Ce qui est posé sur le fond devient translucide dans un thème de verre ; menus et questions restent pleins.
         let film = (self.th.glass > 0.0 && !covered).then(|| self.th.see_through());
@@ -3801,6 +3800,9 @@ impl eframe::App for App {
             if self.th == f {
                 self.th = s;
             }
+        }
+        if !covered {
+            ui::titlebar::over(self, root);
         }
         if self.scene.shown() > 0.0 {
             ui::scene::show(self, root);
@@ -3949,6 +3951,10 @@ mod capture {
                 (32, 24) => at(650.0, 380.0, None),
                 (32, 30) => at(650.0, 500.0, None),
                 (32, 84) => at(650.0, 500.0, Some(false)),
+                // Rien sous la souris, puis elle touche le haut, vise « fermer », et repart.
+                (33, 220) => at(600.0, -30.0, None),
+                (33, 278) => at(1216.0, -14.0, None),
+                (33, 300) => at(600.0, 400.0, None),
                 (30, 9) => at(30.0, 178.0, None),
                 (30, 24) => at(30.0, 272.0, None),
                 (30, 60) => at(700.0, 400.0, None),
@@ -3962,7 +3968,7 @@ mod capture {
                 self.capture.step = n;
             }
             self.capture.frames += 1;
-            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "liquide", "palette", "ranger", "connexion"];
+            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "liquide", "palette", "ranger", "barres", "connexion"];
             let Some(name) = names.get(self.capture.step) else { return ctx.send_viewport_cmd(egui::ViewportCommand::Close) };
             if self.capture.frames == 1 {
                 match *name {
@@ -4013,7 +4019,7 @@ mod capture {
                         self.go(View::Search);
                     }
                     "pause" => self.now.playing = false,
-                    "liquide" => self.go(View::Home),
+                    "liquide" | "barres" => self.go(View::Home),
                     "ranger" => {
                         self.set_theme(usual(), ctx);
                         self.go(View::Playlist("demo0".into()));
@@ -4035,7 +4041,23 @@ mod capture {
                     }
                 }
             }
-            let len = if matches!(*name, "liquide" | "palette" | "ranger") { 200 } else { 70 };
+            let len = if *name == "barres" { 420 } else if matches!(*name, "liquide" | "palette" | "ranger") { 200 } else { 70 };
+            if *name == "barres" {
+                use crate::config::{Bar, BarButtons as B, BarPlace as P};
+                let f = self.capture.frames as usize;
+                let list: Vec<Bar> = [P::Above, P::Merged].into_iter().flat_map(|place| [B::Dots, B::DotsLeft, B::Windows].map(|buttons| Bar { place, buttons, themed: true })).chain([Bar { place: P::Above, buttons: B::Windows, themed: false }]).chain([B::Dots, B::DotsLeft, B::Windows].map(|buttons| Bar { place: P::Hidden, buttons, themed: false })).collect();
+                if let Some(b) = list.get(f / 30) {
+                    self.cfg.bar = *b;
+                }
+                if f % 30 == 26 {
+                    let path = dir.join(format!("film-{f:03}.png"));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img: Arc<egui::ColorImage>| {
+                        let tall = img.height() * 150 / 831;
+                        let raw: Vec<u8> = img.pixels()[..tall * img.width()].iter().flat_map(|c| c.to_array()).collect();
+                        let _ = image::save_buffer(path, &raw, img.width() as u32, tall as u32, image::ColorType::Rgba8);
+                    })));
+                }
+            }
             if matches!(*name, "palette" | "ranger") && [40, 80, 120, 160, 190].contains(&self.capture.frames) {
                 let path = dir.join(format!("film-{:03}.png", self.capture.frames));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img: Arc<egui::ColorImage>| {

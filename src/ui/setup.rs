@@ -2,7 +2,7 @@
 use super::video::notice;
 use super::*;
 use crate::app::{SetPage, App, AppState, Session, SoloState};
-use crate::config::{Capsule, Look, Player};
+use crate::config::{BarButtons, BarPlace, Capsule, Look, Player};
 use crate::theme::Hex;
 use crate::{auth, player_app};
 
@@ -388,6 +388,30 @@ fn window(app: &mut App, ui: &mut Ui, th: &Theme) {
         app.acts.push(Action::SaveConfig);
     }
     dim(ui, th, if app.cfg.close_hides { "Fermer range Waves près de l'horloge. Pour l'arrêter : clic droit sur son icône, puis « Quitter »." } else { "Fermer la fenêtre arrête la musique et quitte Waves." });
+    section(ui, "Barre du haut");
+    let (before, b) = (app.cfg.bar, &mut app.cfg.bar);
+    let row = |ui: &mut Ui, name: &str, f: &mut dyn FnMut(&mut Ui)| {
+        ui.horizontal(|ui| {
+            ui.allocate_ui_with_layout(vec2(110.0, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(110.0);
+                ui.label(name);
+            });
+            f(ui);
+        });
+    };
+    row(ui, "Place", &mut |ui| { segmented(ui, th, &mut b.place, &[(BarPlace::Above, "À part"), (BarPlace::Merged, "Fondue"), (BarPlace::Hidden, "Cachée")]); });
+    row(ui, "Boutons", &mut |ui| { segmented(ui, th, &mut b.buttons, &[(BarButtons::Dots, "Ronds à droite"), (BarButtons::DotsLeft, "Ronds à gauche"), (BarButtons::Windows, "Windows")]); });
+    if b.place != BarPlace::Merged {
+        row(ui, "Couleur", &mut |ui| { segmented(ui, th, &mut b.themed, &[(false, "Noire"), (true, "Du thème")]); });
+    }
+    dim(ui, th, match b.place {
+        BarPlace::Above => "Une barre à part, tout en haut de la fenêtre.",
+        BarPlace::Merged => "Plus de barre : les boutons sont à côté de la recherche. Tiens un endroit vide de cette ligne pour déplacer Waves.",
+        BarPlace::Hidden => "Plus rien en haut. Touche le bord du haut avec la souris pour la faire descendre.",
+    });
+    if *b != before {
+        app.acts.push(Action::SaveConfig);
+    }
     section(ui, "Affichage");
     let mut shown = !app.cfg.library_hidden;
     if toggle(ui, th, &mut shown, "Montrer la colonne des playlists (Alt+Maj+L)") {

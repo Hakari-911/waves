@@ -3,6 +3,15 @@
 Ce fichier est aussi celui que Waves affiche dans Paramètres, Update log.
 
 <details open>
+<summary><b>1.9.0</b> · 27 décembre 2026 · Barre du haut au choix</summary>
+
+### Ajouté
+- La barre du haut est optionnelle : à part, fondue à côté de la recherche, ou cachée jusqu'à ce que la souris touche le haut de la fenêtre
+- Trois styles de boutons : ronds à droite, ronds à gauche, ou symboles de Windows
+- La barre peut être noire ou aux couleurs du thème
+
+</details>
+<details>
 <summary><b>1.8.0</b> · 27 décembre 2026 · Raccourcis, ordre des titres et couleurs</summary>
 
 ### Ajouté

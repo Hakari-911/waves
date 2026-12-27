@@ -16,6 +16,35 @@ pub enum Player {
     App,
 }
 
+/// Où se trouvent les boutons de la fenêtre.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum BarPlace {
+    /// Une barre à part, tout en haut.
+    Above,
+    /// Pas de barre : les boutons sont à côté de la recherche.
+    Merged,
+    /// Rien, sauf quand la souris touche le haut de la fenêtre.
+    Hidden,
+}
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub enum BarButtons {
+    Dots,
+    DotsLeft,
+    Windows,
+}
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default)]
+pub struct Bar {
+    pub place: BarPlace,
+    pub buttons: BarButtons,
+    /// Aux couleurs du thème ; sinon presque noire.
+    pub themed: bool,
+}
+impl Default for Bar {
+    fn default() -> Self {
+        Self { place: BarPlace::Above, buttons: BarButtons::Dots, themed: false }
+    }
+}
 /// D'où vient la couleur de la capsule.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 pub enum Look {
@@ -63,6 +92,7 @@ pub struct Config {
     pub volume: u8,
     pub library_width: f32,
     pub library_hidden: bool,
+    pub bar: Bar,
     pub video_precision: Precision,
     pub video_auto_create: bool,
     pub zoom: f32,
@@ -123,6 +153,7 @@ impl Default for Config {
             ytdlp_path: None,
             volume: 60,
             library_hidden: false,
+            bar: Bar::default(),
             library_width: 250.0,
             video_precision: Precision::Normale,
             video_auto_create: false,
