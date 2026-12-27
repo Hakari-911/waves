@@ -1,0 +1,3 @@
+Ajouté
+- Thème « Verre liquide » : panneaux, boutons et lecteur translucides, bords qui accrochent la lumière, sur un fond coloré qui bouge lentement
+- Réglage « Effet de verre » dans Thèmes, Police et formes, de 0 à 100 % : il marche avec tous les thèmes, clairs ou sombres
