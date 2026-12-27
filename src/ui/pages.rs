@@ -353,6 +353,7 @@ fn quick(ui: &mut Ui, cx: &mut Cx, tracks: &[Track]) {
                 super::tracks::draggable(&resp, t);
                 let h = hover_t(ui, &resp);
                 ui.painter().rect(rect, cx.th.rad(), mix(cx.th.card.0, cx.th.hover.0, h), Stroke::new(1.0, cx.th.line.0.gamma_multiply(0.4 + 0.6 * h)), StrokeKind::Inside);
+                glass::rim(ui.painter(), cx.th, rect, cx.th.radius, 0.55 + 0.45 * h);
                 let img = Rect::from_min_size(rect.min + Vec2::splat(8.0), Vec2::splat(44.0));
                 cover(ui, cx.images, cx.th, t.cover.small.as_deref(), img, false, icon::MUSIC_NOTE);
                 let tx = Rect::from_min_max(pos2(img.right() + 10.0, rect.top() + 11.0), pos2(rect.right() - 12.0 - 22.0 * h, rect.bottom() - 11.0));

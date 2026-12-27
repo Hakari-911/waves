@@ -2,6 +2,7 @@
 pub mod choice;
 pub mod feats;
 pub mod fx;
+pub mod glass;
 pub mod guide;
 pub mod island;
 pub mod mini;
@@ -103,6 +104,7 @@ pub fn play_circle(ui: &mut Ui, th: &Theme, playing: bool, size: f32) -> Respons
     }
     let fill_c = mix(th.primary.0, th.secondary.0, t);
     ui.painter().circle_filled(rect.center(), size / 2.0 * scale, fill_c);
+    glass::rim(ui.painter(), th, Rect::from_center_size(rect.center(), Vec2::splat(size * scale)), size, 1.2);
     // Lecture et pause se fondent l'une dans l'autre.
     let k = ui.ctx().animate_bool(r.id.with("joue"), playing);
     for (ic, a) in [(icon::PLAY, 1.0 - k), (icon::PAUSE, k)] {
@@ -150,6 +152,7 @@ pub fn button(ui: &mut Ui, th: &Theme, ic: &str, text: &str, kind: Kind) -> Resp
     let color = if kind == Kind::Main && !on { th.text.0 } else if kind == Kind::Main { Theme::on(bg) } else { color };
     ui.painter().rect(rect, th.rad(), bg.gamma_multiply(dim), Stroke::new(1.0, line.gamma_multiply(dim)), StrokeKind::Inside);
     ui.painter().rect_filled(rect, th.rad(), Color32::WHITE.gamma_multiply(0.22 * flash));
+    glass::rim(ui.painter(), th, rect, th.radius, 0.8 * dim);
     if !ic.is_empty() {
         ui.painter().text(pos2(rect.left() + 14.0, rect.center().y), Align2::LEFT_CENTER, ic, FontId::proportional(17.0), color.gamma_multiply(dim));
     }
@@ -162,7 +165,7 @@ pub fn button(ui: &mut Ui, th: &Theme, ic: &str, text: &str, kind: Kind) -> Resp
 /// Choix parmi quelques options, côte à côte.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, th: &Theme, value: &mut T, options: &[(T, &str)]) -> bool {
     let mut changed = false;
-    egui::Frame::new().fill(th.card.0).stroke(Stroke::new(1.0, th.line.0)).corner_radius(th.rad()).inner_margin(3).show(ui, |ui| {
+    let out = egui::Frame::new().fill(th.card.0).stroke(Stroke::new(1.0, th.line.0)).corner_radius(th.rad()).inner_margin(3).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             // La pastille est dessinée sous les textes, une fois sa place connue.
@@ -191,6 +194,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, th: &Theme, value: &mut T, op
             }
         });
     });
+    glass::rim(ui.painter(), th, out.response.rect, th.radius, 0.6);
     changed
 }
 
@@ -343,6 +347,7 @@ pub fn field(ui: &mut Ui, th: &Theme, text: &mut String, hint: &str, ic: &str, w
     });
     let t = ui.ctx().animate_bool(out.inner.id.with("bord"), out.inner.has_focus());
     ui.painter().rect_stroke(out.response.rect, th.rad(), Stroke::new(1.0, mix(th.line.0, th.primary.0, t)), StrokeKind::Inside);
+    glass::rim(ui.painter(), th, out.response.rect, th.radius, 0.6);
     out.inner
 }
 
@@ -411,6 +416,7 @@ pub fn tile(ui: &mut Ui, cx: &mut Cx, t: Tile, w: f32, can_play: bool) -> (bool,
     let h = ui.ctx().animate_bool_responsive(r.id.with("survol"), over || r.has_focus());
     let th = cx.th;
     ui.painter().rect(rect, th.rad(), mix(th.panel.0, th.card.0, 0.45 + 0.55 * h), Stroke::new(1.0, th.line.0.gamma_multiply(0.35 + 0.65 * h)), StrokeKind::Inside);
+    glass::rim(ui.painter(), th, rect, th.radius, 0.55 + 0.45 * h);
     let img = Rect::from_min_size(rect.min + Vec2::splat(10.0), Vec2::splat(w - 20.0));
     cover(ui, cx.images, th, t.cover, img, t.round, t.ic);
     let play_w = if can_play { 38.0 * h } else { 0.0 };

@@ -17,7 +17,8 @@ pub fn login(app: &mut App, ui: &mut Ui) {
     let r = Rect::from_min_max(pos2(area.center().x - w / 2.0, area.top() + top), pos2(area.center().x + w / 2.0, area.bottom() - 6.0));
     let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("connexion").max_rect(r));
     let used = egui::ScrollArea::vertical().show(&mut ui, |ui| {
-        egui::Frame::new().fill(th.panel.0).stroke(Stroke::new(1.0, th.line.0)).corner_radius(CornerRadius::same((th.radius * 1.6) as u8)).inner_margin(28).show(ui, |ui| {
+        let under = ui.painter().add(egui::Shape::Noop);
+        let out = egui::Frame::new().fill(th.panel.0).stroke(Stroke::new(1.0, th.line.0)).corner_radius(CornerRadius::same((th.radius * 1.6) as u8)).inner_margin(28).show(ui, |ui| {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
             logo(ui, pos2(r.left() + 22.0, r.center().y), 42.0);
             ui.painter().text(pos2(r.left() + 54.0, r.center().y), Align2::LEFT_CENTER, "Waves", FontId::new(28.0, semi()), th.text.0);
@@ -100,6 +101,7 @@ pub fn login(app: &mut App, ui: &mut Ui) {
             ui.add_space(8.0);
             ui.label(egui::RichText::new("Waves est une app indépendante, ni créée ni approuvée par Spotify.").size(12.0).color(th.text_dim.0));
         });
+        ui.painter().set(under, glass::pane(ui, &th, out.response.rect, th.radius * 1.6));
     });
     let h = used.content_size.y;
     if (h - tall).abs() > 1.0 {

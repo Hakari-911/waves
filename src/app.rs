@@ -3146,6 +3146,9 @@ impl App {
         // Sous la barre de titre, qui a sa propre couleur.
         let r = ui.available_rect_before_wrap();
         let p = ui.painter();
+        if self.th.glass > 0.0 {
+            return ui::glass::backdrop(ui, &self.th, r);
+        }
         p.rect_filled(r, 0, self.th.bg.0);
         if self.th.gradient {
             let mut m = egui::Mesh::default();
@@ -3425,17 +3428,33 @@ impl eframe::App for App {
             ui::titlebar::show(self, root);
             self.background(root);
         }
+        // Ce qui est posé sur le fond devient translucide dans un thème de verre ; menus et questions restent pleins.
+        let film = (self.th.glass > 0.0 && !covered).then(|| self.th.see_through());
+        let solid = film.as_ref().map(|f| std::mem::replace(&mut self.th, f.clone()));
         if inside && !covered {
             let none = egui::Frame::NONE;
             egui::Panel::top("haut").show_separator_line(false).frame(none.inner_margin(egui::Margin { left: 14, right: 14, top: 10, bottom: 8 })).show(root, |ui| ui::pages::top_bar(self, ui));
             let m = if self.th.floating_player { egui::Margin { left: 10, right: 10, top: 8, bottom: 10 } } else { egui::Margin::ZERO };
             egui::Panel::bottom("lecteur").show_separator_line(false).frame(none.inner_margin(m)).show(root, |ui| ui::player::show(self, ui));
             egui::Panel::left("rail").resizable(false).show_separator_line(false).exact_size(60.0).frame(none).show(root, |ui| ui::pages::rail(self, ui));
+            let (behind_lib, behind) = (root.painter().add(egui::Shape::Noop), root.painter().add(egui::Shape::Noop));
             let lib = egui::Panel::left("bibliotheque").resizable(true).show_separator_line(false).default_size(self.cfg.library_width).size_range(190.0..=400.0).frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(10)).show(root, |ui| ui::pages::library(self, ui));
             self.cfg.library_width = lib.response.rect.width();
-            egui::CentralPanel::default().frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(egui::Margin { left: 22, right: 14, top: 16, bottom: 6 }).outer_margin(egui::Margin { left: 8, right: 10, top: 0, bottom: 0 })).show(root, |ui| self.content(ui));
+            let page = egui::CentralPanel::default().frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(egui::Margin { left: 22, right: 14, top: 16, bottom: 6 }).outer_margin(egui::Margin { left: 8, right: 10, top: 0, bottom: 0 })).show(root, |ui| self.content(ui));
+            if film.is_some() {
+                let m = page.response.rect;
+                let page = Rect::from_min_max(pos2(m.left() + 8.0, m.top()), pos2(m.right() - 10.0, m.bottom()));
+                root.painter().set(behind_lib, ui::glass::pane(root, &self.th, lib.response.rect, self.th.radius));
+                root.painter().set(behind, ui::glass::pane(root, &self.th, page, self.th.radius));
+            }
         } else if !inside {
             ui::setup::login(self, root);
+        }
+        if let (Some(f), Some(s)) = (film, solid) {
+            // Une retouche faite à l'instant dans l'éditeur a déjà pris la place.
+            if self.th == f {
+                self.th = s;
+            }
         }
         if self.scene.shown() > 0.0 {
             ui::scene::show(self, root);
@@ -3487,6 +3506,10 @@ mod capture {
     pub struct Capture {
         step: usize,
         frames: u32,
+    }
+    /// Thème des captures : celui de départ, ou `WAVES_THEME`.
+    fn usual() -> Theme {
+        std::env::var("WAVES_THEME").ok().and_then(|n| theme::presets().into_iter().find(|t| t.name == n)).unwrap_or_default()
     }
     impl App {
         /// Écrit l'état toutes les demi-secondes, pour les essais de la fenêtre cachée.
@@ -3570,7 +3593,7 @@ mod capture {
                 self.capture.step = n;
             }
             self.capture.frames += 1;
-            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "connexion"];
+            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "connexion"];
             let Some(name) = names.get(self.capture.step) else { return ctx.send_viewport_cmd(egui::ViewportCommand::Close) };
             if self.capture.frames == 1 {
                 match *name {
@@ -3602,7 +3625,7 @@ mod capture {
                         self.set_theme(theme::presets()[3].clone(), ctx);
                     }
                     "menu" => {
-                        self.set_theme(Theme::default(), ctx);
+                        self.set_theme(usual(), ctx);
                         self.go(View::Playlist("demo0".into()));
                     }
                     "couleur" => {
@@ -3614,17 +3637,21 @@ mod capture {
                         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(860.0, 591.0)));
                     }
                     "suggestions" => {
-                        self.set_theme(Theme::default(), ctx);
+                        self.set_theme(usual(), ctx);
                         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(1240.0, 831.0)));
                         self.search.text.clear();
                         self.send_search();
                         self.go(View::Search);
                     }
                     "pause" => self.now.playing = false,
+                    "galerie" => {
+                        self.go(View::Themes);
+                        self.editor.tab = 2;
+                    }
                     "glisser" => self.go(View::Playlist("demo0".into())),
                     "avance" | "volume" | "depose" | "encore" | "refuse" | "deplace" | "place" | "hors" | "effets" | "barre" => {}
                     _ => {
-                        self.set_theme(Theme::default(), ctx);
+                        self.set_theme(usual(), ctx);
                         self.session = Session::Out;
                     }
                 }

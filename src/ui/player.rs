@@ -5,8 +5,12 @@ use crate::app::{App, AppState, SoloState};
 pub fn show(app: &mut App, ui: &mut Ui) {
     let th = app.th.clone();
     let float = th.floating_player;
-    let frame = egui::Frame::new().fill(th.card.0).stroke(Stroke::new(1.0, th.line.0)).corner_radius(if float { CornerRadius::same((th.radius * 1.4) as u8) } else { CornerRadius::ZERO }).inner_margin(egui::Margin::symmetric(12, 8));
-    frame.show(ui, |ui| {
+    let rad = if float { th.radius * 1.4 } else { 0.0 };
+    // En verre, il est de la même matière que les panneaux, posé directement sur le fond.
+    let ground = if th.glass > 0.0 { th.panel.0 } else { th.card.0 };
+    let frame = egui::Frame::new().fill(ground).stroke(Stroke::new(1.0, th.line.0)).corner_radius(CornerRadius::same(rad as u8)).inner_margin(egui::Margin::symmetric(12, 8));
+    let under = ui.painter().add(egui::Shape::Noop);
+    let out = frame.show(ui, |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
         let side = (rect.width() * 0.27).clamp(236.0, 340.0);
         let child = |ui: &mut Ui, id: &str, r: Rect, l: egui::Layout| ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(r).layout(l));
@@ -87,6 +91,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             c.label(egui::RichText::new(icon::WAVEFORM).size(17.0).color(th.success.0)).on_hover_text(format!("Qualité : {}", app.now.quality));
         }
     });
+    ui.painter().set(under, glass::pane(ui, &th, out.response.rect, rad));
 }
 
 /// Morceaux communs au lecteur, au mini-lecteur et au plein écran.

@@ -3,6 +3,14 @@
 Ce fichier est aussi celui que Waves affiche dans Paramètres, Update log.
 
 <details open>
+<summary><b>1.6.0</b> · 27 décembre 2026 · Verre liquide</summary>
+
+### Ajouté
+- Thème « Verre liquide » : panneaux, boutons et lecteur translucides, bords qui accrochent la lumière, sur un fond coloré qui bouge lentement
+- Réglage « Effet de verre » dans Thèmes, Police et formes, de 0 à 100 % : il marche avec tous les thèmes, clairs ou sombres
+
+</details>
+<details>
 <summary><b>1.5.1</b> · 26 décembre 2026 · Lecture plus sûre au démarrage</summary>
 
 ### Corrigé

@@ -193,6 +193,9 @@ fn shapes(ui: &mut Ui, th: &Theme, d: &mut Theme) {
     row(ui, "Durée des animations", "À gauche, aucune animation", &mut |ui| {
         ui.add(egui::Slider::new(&mut d.animation, 0.0..=3.0).step_by(0.1).custom_formatter(|v, _| if v < 0.05 { "Aucune".into() } else { format!("×{v:.1}") }));
     });
+    row(ui, "Effet de verre", "Plaques translucides sur un fond coloré", &mut |ui| {
+        ui.add(egui::Slider::new(&mut d.glass, 0.0..=1.0).step_by(0.05).custom_formatter(|v, _| if v < 0.03 { "Aucun".into() } else { format!("{:.0} %", v * 100.0) }));
+    });
     row(ui, "Base du thème", "Ombres et contrastes", &mut |ui| {
         segmented(ui, th, &mut d.dark, &[(true, "Sombre"), (false, "Claire")]);
     });
@@ -211,7 +214,12 @@ fn gallery(app: &mut App, ui: &mut Ui, th: &Theme) {
             let rad = t.rad();
             let p = ui.painter();
             p.rect(rect, rad, t.bg.0, Stroke::new(if on { 2.0 } else { 1.0 }, if on { th.primary.0 } else { mix(th.line.0, th.primary.0, h) }), StrokeKind::Outside);
+            if t.glass > 0.0 {
+                glass::sample(p, t, rect, t.radius);
+            }
             // Aperçu miniature de l'app avec les couleurs du thème.
+            let solid = t;
+            let t = &t.see_through();
             let a = Rect::from_min_size(rect.min + vec2(10.0, 12.0), vec2(48.0, 66.0));
             p.rect_filled(a, 5, t.panel.0);
             for k in 0..4 {
@@ -228,6 +236,10 @@ fn gallery(app: &mut App, ui: &mut Ui, th: &Theme) {
             let c = Rect::from_min_size(rect.min + vec2(10.0, 86.0), vec2(196.0, 18.0));
             p.rect_filled(c, 5, t.card.0);
             p.circle_filled(c.center(), 6.0, t.primary.0);
+            for (r, k) in [(a, 5.0), (b, 5.0), (c, 5.0), (rect, t.radius)] {
+                glass::rim(p, t, r, k, 0.8);
+            }
+            let t = solid;
             line(ui, Rect::from_min_size(rect.min + vec2(12.0, 114.0), vec2(150.0, 24.0)), &t.name, FontId::new(13.5, semi()), t.text.0);
             if on {
                 ui.painter().text(pos2(rect.right() - 20.0, rect.bottom() - 24.0), Align2::CENTER_CENTER, icon::CHECK_CIRCLE, FontId::new(19.0, fill()), t.primary.0);

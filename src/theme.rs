@@ -4,6 +4,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT: &str = "Nuit violette";
+pub const GLASS: &str = "Verre liquide";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Hex(pub Color32);
@@ -48,6 +49,8 @@ macro_rules! colors {
             pub row_height: f32,
             pub gradient: bool,
             pub floating_player: bool,
+            /// Effet de verre : 0, des surfaces pleines ; 1, des plaques translucides sur un fond coloré.
+            pub glass: f32,
             /// 0 coupe les animations, 1 est la vitesse normale.
             pub animation: f32,
         }
@@ -59,6 +62,7 @@ macro_rules! colors {
             pub fn mix(&self, to: &Theme, t: f32) -> Theme {
                 let mut o = to.clone();
                 $(o.$field = Hex(self.$field.0.lerp_to_gamma(to.$field.0, t));)*
+                o.glass = self.glass + (to.glass - self.glass) * t;
                 o
             }
         }
@@ -96,7 +100,7 @@ impl Default for Theme {
             text: h(0xf2f4ff), text_dim: h(0xa0b4ca), bg: h(0x1a212a), panel: h(0x232c36),
             card: h(0x2c3744), hover: h(0x344153), selected: h(0x46526f), topbar: h(0x3b416c),
             success: h(0x01f796), error: h(0xff5877), warning: h(0xffe14d), info: h(0x5b9dff), line: h(0x434b66),
-            font: "Segoe UI".into(), radius: 10.0, row_height: 54.0, gradient: true, floating_player: true, animation: 1.0,
+            font: "Segoe UI".into(), radius: 10.0, row_height: 54.0, gradient: true, floating_player: true, glass: 0.0, animation: 1.0,
         }
     }
 }
@@ -117,6 +121,7 @@ pub fn presets() -> Vec<Theme> {
         preset("Sous-bois", true, [0x9bd770,0x5fae6e,0xf4e3a1,0xf2a9a0, 0xf0f5ea,0xa7b79f,0x121812,0x1a231b, 0x243026,0x2f3f32,0x3b5240,0x2b4a35, 0x8ce99a,0xff7b72,0xf2cc60,0x79b8ff,0x3c4d3f]),
         preset("Bonbon", true, [0xff8ad4,0xb98aff,0xaef3ff,0xffc2e2, 0xfff0fa,0xcbaed0,0x1f1526,0x2a1d33, 0x382743,0x473356,0x5b4070,0x5c2f66, 0x7dffb2,0xff6b8b,0xffe07a,0x8ab8ff,0x574166]),
         preset("Encre", true, [0xf5f5f5,0xc9c9c9,0xffe9a8,0xff8fa3, 0xffffff,0x9c9c9c,0x000000,0x0a0a0a, 0x151515,0x202020,0x2c2c2c,0x141414, 0x66e08a,0xff5c5c,0xffd24a,0x6ea8ff,0x2e2e2e]),
+        Theme { glass: 1.0, radius: 20.0, row_height: 56.0, ..preset(GLASS, true, [0x8ec5ff,0x8f6bff,0x35d6d0,0xff6fae, 0xffffff,0xc9d2e8,0x0a0f22,0x121829, 0x222a42,0x2f3957,0x3d496e,0x2a4fb8, 0x63e6a0,0xff7088,0xffd75e,0x86b8ff,0x46527a]) },
     ]
 }
 
@@ -314,6 +319,7 @@ impl Theme {
         let ok = |v: f32, lo: f32, hi: f32, def: f32| if v.is_finite() { v.clamp(lo, hi) } else { def };
         self.radius = ok(self.radius, 0.0, 22.0, 10.0);
         self.row_height = ok(self.row_height, 40.0, 72.0, 54.0);
+        self.glass = ok(self.glass, 0.0, 1.0, 0.0);
         self.animation = ok(self.animation, 0.0, 3.0, 1.0);
         self.name = self.name.trim().chars().take(60).collect();
         if self.name.is_empty() {
@@ -329,13 +335,30 @@ impl Theme {
     /// Noir ou blanc, selon ce qui se lit le mieux sur `bg`.
     pub fn on(bg: Color32) -> Color32 {
         let l = |c: Color32| {
-            let r = egui::Rgba::from(c);
+            // Une couleur de verre compte pour ce qu'elle est, pas pour sa transparence.
+            let [r, g, b, _] = c.to_srgba_unmultiplied();
+            let r = egui::Rgba::from(Color32::from_rgb(r, g, b));
             0.2126 * r.r() + 0.7152 * r.g() + 0.0722 * r.b()
         };
         let y = l(bg);
         if 1.05 / (y + 0.05) >= (y + 0.05) / 0.05 { Color32::WHITE } else { Color32::from_rgb(16, 18, 28) }
     }
+    /// Le même thème, aux surfaces translucides, pour ce qui est posé sur le fond coloré.
+    /// Menus et fenêtres de question gardent leurs couleurs pleines : ils passent au-dessus de textes.
+    pub fn see_through(&self) -> Theme {
+        let (mut t, g) = (self.clone(), self.glass);
+        if g <= 0.0 {
+            return t;
+        }
+        let film = |c: Hex, white: f32, alpha: f32| Hex(c.0.lerp_to_gamma(Color32::WHITE, white * g).gamma_multiply(1.0 + (alpha - 1.0) * g));
+        let set = if self.dark { [(0.0, 0.36), (0.8, 0.10), (0.8, 0.17), (0.8, 0.25), (0.9, 0.11)] } else { [(0.4, 0.55), (0.8, 0.55), (0.2, 0.60), (0.0, 0.75), (0.0, 0.80)] };
+        for (slot, (white, alpha)) in [&mut t.panel, &mut t.card, &mut t.hover, &mut t.selected, &mut t.line].into_iter().zip(set) {
+            *slot = film(*slot, white, alpha);
+        }
+        t
+    }
     pub fn apply(&self, ctx: &egui::Context) {
+        let film = self.see_through();
         ctx.set_theme(if self.dark { egui::Theme::Dark } else { egui::Theme::Light });
         ctx.all_styles_mut(|s| {
             let v = &mut s.visuals;
@@ -349,7 +372,7 @@ impl Theme {
             let shadow = Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if self.dark { 110 } else { 45 }) };
             (v.window_shadow, v.popup_shadow) = (shadow, shadow);
             v.extreme_bg_color = self.bg.0;
-            v.text_edit_bg_color = Some(self.card.0);
+            v.text_edit_bg_color = Some(film.card.0);
             v.faint_bg_color = self.card.0;
             v.hyperlink_color = self.info.0;
             v.error_fg_color = self.error.0;
@@ -359,11 +382,11 @@ impl Theme {
             v.slider_trailing_fill = true;
             let w = &mut v.widgets;
             for (x, fill, line) in [
-                (&mut w.noninteractive, self.card.0, self.line.0),
-                (&mut w.inactive, self.card.0, self.line.0),
-                (&mut w.hovered, self.hover.0, self.primary.0),
-                (&mut w.active, self.selected.0, self.primary.0),
-                (&mut w.open, self.hover.0, self.primary.0),
+                (&mut w.noninteractive, film.card.0, film.line.0),
+                (&mut w.inactive, film.card.0, film.line.0),
+                (&mut w.hovered, film.hover.0, self.primary.0),
+                (&mut w.active, film.selected.0, self.primary.0),
+                (&mut w.open, film.hover.0, self.primary.0),
             ] {
                 x.bg_fill = fill;
                 x.weak_bg_fill = fill;
