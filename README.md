@@ -35,6 +35,19 @@ Licence : GPL-3.0-or-later (imposée par `songrec-lib`, qui calcule l'empreinte 
 <!-- journal -->
 
 <details open>
+<summary><b>1.12.0</b> · 27 décembre 2026 · Mises à jour annoncées tout de suite</summary>
+
+### Ajouté
+- Un bouton « Mettre à jour » apparaît en haut de toutes les pages dès qu'une version sort, sans relancer Waves
+
+### Modifié
+- Waves cherche une nouvelle version toutes les 2 minutes, et quand tu reviens dessus, au lieu de toutes les 6 heures. Il se fait plus discret pendant un jeu
+
+### Corrigé
+- Une coupure d'Internet n'efface plus l'annonce d'une version déjà trouvée
+
+</details>
+<details>
 <summary><b>1.11.0</b> · 27 décembre 2026 · Capsule désactivable</summary>
 
 ### Ajouté

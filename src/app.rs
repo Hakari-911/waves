@@ -448,6 +448,10 @@ enum Msg {
     /// Une version plus récente arrive : elle attend que celle-ci se ferme.
     Leave,
     Update(crate::update::State),
+    /// Résultat d'une recherche de mise à jour.
+    Found(Result<Option<String>, String>),
+    /// Une version vient d'être publiée depuis ce PC.
+    News,
     #[cfg(feature = "capture")]
     Essai(Action),
     /// État de Soloist, mise à jour ou non, jours restants.
@@ -500,6 +504,12 @@ pub struct App {
     pub update: crate::update::State,
     /// Demandée par un clic : un échec se dit alors tout haut.
     update_asked: bool,
+    /// Une recherche est en route, et la date de la dernière.
+    update_busy: bool,
+    update_seen: Instant,
+    /// Dernière version annoncée : on ne la répète pas.
+    update_told: String,
+    was_focused: bool,
     next_update: Instant,
     /// Attend une copie du numéro de l'app Discord.
     pub discord_wait: Option<u32>,
@@ -779,6 +789,10 @@ impl App {
             discord: None,
             update: crate::update::State::Unknown,
             update_asked: false,
+            update_busy: false,
+            update_seen: Instant::now(),
+            update_told: String::new(),
+            was_focused: true,
             next_update: Instant::now() + Duration::from_secs(8),
             discord_wait: None,
             installing_ytdlp: false,
@@ -917,6 +931,10 @@ impl App {
                     _ => {}
                 }
             });
+        }
+        if !demo || cfg!(feature = "capture") {
+            let mail = app.mail.clone();
+            crate::on_relaunch(crate::update::NEWS_EVENT, move || mail.send(Msg::News));
         }
         if !demo {
             let mail = app.mail.clone();
@@ -1407,16 +1425,55 @@ impl App {
     }
     /// Cherche de temps en temps une version plus récente, sans déranger.
     fn seek_update(&mut self) {
-        if self.cfg.updates && !self.demo && Instant::now() >= self.next_update && crate::install::settled() {
+        let real = !self.demo && crate::install::settled();
+        #[cfg(feature = "capture")]
+        let real = real || std::env::var_os("WAVES_DEPOT_ESSAI").is_some();
+        if self.cfg.updates && real && Instant::now() >= self.next_update {
             self.look_for_update();
         }
     }
+    /// L'utilisateur revient sur Waves : c'est le bon moment pour regarder.
+    fn back_in_sight(&mut self, focused: bool) {
+        if focused && !std::mem::replace(&mut self.was_focused, focused) && self.update_seen.elapsed() > Duration::from_secs(30) && !matches!(self.update, crate::update::State::Failed(_)) {
+            self.next_update = Instant::now();
+        }
+        self.was_focused = focused;
+    }
     fn look_for_update(&mut self) {
         use crate::update::State::*;
-        self.next_update = Instant::now() + Duration::from_secs(6 * 3600);
-        let Some(repo) = crate::update::repo().filter(|_| !matches!(self.update, Checking | Getting(_))) else { return };
-        self.update = Checking;
-        self.task(move |_, m| m.send(Msg::Update(match crate::update::check(&repo, crate::install::VERSION) { Ok(Some(t)) => Ready(t), Ok(None) => Fresh, Err(e) => Failed(e) })));
+        self.next_update = Instant::now() + crate::update::pause(false, false);
+        let Some(repo) = crate::update::repo().filter(|_| !self.update_busy && !matches!(self.update, Getting(_))) else { return };
+        // Faite toute seule, la recherche ne change rien à l'écran tant qu'elle n'a rien trouvé.
+        if self.update_asked || self.update == Unknown {
+            self.update = Checking;
+        }
+        self.update_busy = true;
+        self.task(move |_, m| m.send(Msg::Found(crate::update::check(&repo, crate::install::VERSION))));
+    }
+    fn on_found(&mut self, r: Result<Option<String>, String>) {
+        use crate::update::State::*;
+        (self.update_busy, self.update_seen) = (false, Instant::now());
+        let asked = std::mem::take(&mut self.update_asked);
+        self.next_update = Instant::now() + crate::update::pause(r.is_err(), crate::games::front().is_some_and(|f| f.full));
+        match r {
+            _ if matches!(self.update, Getting(_)) => {}
+            Ok(Some(tag)) => {
+                if std::mem::replace(&mut self.update_told, tag.clone()) != tag {
+                    self.toast(format!("Waves {} est disponible.", tag.trim_start_matches('v')), false);
+                }
+                self.update = Ready(tag);
+            }
+            Ok(None) => self.update = Fresh,
+            Err(e) => {
+                if asked {
+                    self.toast(e.clone(), true);
+                }
+                // Une coupure n'efface pas une version déjà trouvée.
+                if !matches!(self.update, Ready(_)) {
+                    self.update = Failed(e);
+                }
+            }
+        }
     }
     /// L'utilisateur a allumé les paroles, et cette version sait les montrer.
     pub fn wants_lyrics(&self) -> bool {
@@ -2770,6 +2827,12 @@ impl App {
         match m {
             Msg::Relaunched => return self.acts.push(Action::ShowWindow),
             Msg::Leave => return self.acts.push(Action::Quit),
+            Msg::Found(r) => return self.on_found(r),
+            Msg::News => {
+                // À la seconde, si une recherche n'est pas déjà en route.
+                self.next_update = Instant::now();
+                return;
+            }
             Msg::Update(s) => {
                 // Une recherche faite toute seule échoue en silence : Paramètres le dit.
                 if let (crate::update::State::Failed(e), true) = (&s, std::mem::take(&mut self.update_asked)) {
@@ -3001,7 +3064,7 @@ impl App {
                     self.start_morph(&ctx, true);
                 }
             }
-            Msg::Relaunched | Msg::Leave | Msg::Update(_) => {}
+            Msg::Relaunched | Msg::Leave | Msg::Update(_) | Msg::Found(_) | Msg::News => {}
             #[cfg(feature = "capture")]
             Msg::Essai(_) => {}
             #[cfg(feature = "capture")]
@@ -3219,6 +3282,7 @@ impl App {
             self.retry = None;
             self.enter();
         }
+        self.back_in_sight(focused);
         self.seek_update();
         if self.view != View::Settings {
             self.discord_wait = None;

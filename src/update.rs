@@ -47,6 +47,16 @@ fn reason(e: &str) -> String {
     }
     .into()
 }
+/// Signal donné par `publier.ps1` : une version vient de sortir, inutile d'attendre la prochaine recherche.
+pub const NEWS_EVENT: &str = if cfg!(feature = "capture") { "Local\\WavesEssaiNouvelleVersion" } else { "Local\\WavesNouvelleVersion" };
+/// Attente avant la recherche suivante. Rien ne presse pendant un jeu, ni quand le dépôt ne répond pas.
+pub fn pause(failed: bool, playing_game: bool) -> std::time::Duration {
+    #[cfg(feature = "capture")]
+    if let Some(n) = std::env::var("WAVES_RYTHME").ok().and_then(|n| n.parse().ok()) {
+        return std::time::Duration::from_secs(n);
+    }
+    std::time::Duration::from_secs(if failed { 30 * 60 } else if playing_game { 15 * 60 } else { 2 * 60 })
+}
 /// La plus haute des étiquettes de version.
 fn newest(refs: &str) -> Option<String> {
     refs.lines().filter_map(|l| l.split_once("refs/tags/")).filter_map(|(_, t)| Some((number(t)?, t.trim()))).max().map(|(_, t)| t.to_owned())

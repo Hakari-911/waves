@@ -62,6 +62,37 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                     app.acts.push(Action::Logout);
                 }
             });
+            fresh(app, ui, &th);
+        });
+    });
+}
+
+/// Nouvelle version trouvée : un bouton visible sur toutes les pages, qui apparaît pendant que Waves tourne.
+fn fresh(app: &mut App, ui: &mut Ui, th: &Theme) {
+    use crate::update::State::*;
+    let (text, tip, ready) = match &app.update {
+        Ready(t) => ("Mettre à jour", format!("Waves {} est disponible. Waves se rouvre tout seul.", t.trim_start_matches('v')), true),
+        Getting(_) => ("Installation…", "La nouvelle version se télécharge.".to_owned(), false),
+        _ => return,
+    };
+    // Dans une petite fenêtre, l'icône seule.
+    let wide = ui.ctx().viewport_rect().width() > 1080.0;
+    let id = egui::Id::unique("mise-a-jour-vue");
+    if ui.data(|d| d.get_temp::<bool>(id)).is_none() {
+        ui.data_mut(|d| d.insert_temp(id, true));
+        fx::start(ui.ctx(), id.with("arrive"), 0);
+    }
+    let k = fx::progress(ui.ctx(), id.with("arrive"), 0.9);
+    ui.scope(|ui| {
+        ui.set_opacity(k.map_or(1.0, |(k, _)| fx::out(k * 2.0)));
+        ui.add_enabled_ui(ready, |ui| {
+            let r = if wide { button(ui, th, icon::DOWNLOAD_SIMPLE, text, Kind::Main) } else { icon_btn(ui, th, icon::DOWNLOAD_SIMPLE, 34.0, true, text) };
+            if let Some((k, _)) = k {
+                fx::ring(ui, r.rect.center(), r.rect.width() * 0.6, k, th.primary.0);
+            }
+            if r.on_hover_text(tip).clicked() {
+                app.acts.push(Action::UpdateGet);
+            }
         });
     });
 }

@@ -35,4 +35,9 @@ $commit = Invoke-Git commit-tree $arbre -m "Waves $Version"
 Invoke-Git tag "v$Version" $commit
 Copy-Item "$cible\release\WavesMusic.exe" "$PSScriptRoot\dist\WavesMusic.exe" -Force -ErrorAction SilentlyContinue
 if (-not $SansEnvoi) { Invoke-Git push origin main "v$Version" }
+if (-not $SansEnvoi) {
+    # Un Waves ouvert sur ce PC regarde tout de suite, sans attendre sa prochaine recherche.
+    $signal = $null
+    if ([Threading.EventWaitHandle]::TryOpenExisting('Local\WavesNouvelleVersion', [ref]$signal)) { $null = $signal.Set(); $signal.Dispose() }
+}
 "Waves $Version est publie."
