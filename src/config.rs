@@ -93,6 +93,7 @@ pub struct Config {
     pub library_width: f32,
     pub library_hidden: bool,
     pub bar: Bar,
+    pub layout: crate::layout::Layout,
     pub video_precision: Precision,
     pub video_auto_create: bool,
     pub zoom: f32,
@@ -154,6 +155,7 @@ impl Default for Config {
             volume: 60,
             library_hidden: false,
             bar: Bar::default(),
+            layout: Default::default(),
             library_width: 250.0,
             video_precision: Precision::Normale,
             video_auto_create: false,
@@ -218,11 +220,13 @@ impl Config {
     pub fn load() -> Self {
         let path = data_dir().join("config.json");
         let Ok(text) = std::fs::read_to_string(&path) else { return Self::default() };
-        serde_json::from_str(&text).unwrap_or_else(|_| {
+        let mut c: Self = serde_json::from_str(&text).unwrap_or_else(|_| {
             // Fichier abîmé : on le garde de côté au lieu de l'écraser.
             let _ = std::fs::rename(&path, path.with_extension("abime.json"));
             Self::default()
-        })
+        });
+        c.layout.sanitize();
+        c
     }
     pub fn save(&self) {
         if let Ok(text) = serde_json::to_string_pretty(self) {

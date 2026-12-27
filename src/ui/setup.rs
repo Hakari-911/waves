@@ -192,9 +192,10 @@ pub fn player_notice(ui: &mut Ui, cx: &mut Cx, st: &SoloState, choice: Option<(P
 }
 
 /// Les pages, dans l'ordre de la colonne.
-pub const PAGES: [(SetPage, &str, &str, &str); 11] = [
+pub const PAGES: [(SetPage, &str, &str, &str); 12] = [
     (SetPage::Sound, icon::SPEAKER_HIGH, "Son", "Ce qui joue la musique sur ce PC."),
     (SetPage::Window, icon::APP_WINDOW, "Fenêtre", "Démarrer, réduire, fermer, et taille de l'interface."),
+    (SetPage::Layout, icon::LAYOUT, "Disposition", "La place de chaque bloc, et l'ordre de ce qu'ils contiennent."),
     (SetPage::Capsule, icon::PILL, "Capsule", "Sa couleur, sa taille et ce qu'elle montre."),
     (SetPage::Full, icon::CORNERS_OUT, "Plein écran", "Paroles et écran de veille."),
     (SetPage::Games, icon::GAME_CONTROLLER, "Jeux", "Une playlist par jeu, et la capsule pendant une partie."),
@@ -250,7 +251,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
     let (k, down) = fx::progress(ui.ctx(), fx::key("page-reglages"), 0.28).map_or((1.0, 1), |(k, d)| (fx::out(k), d));
     let area = Rect::from_min_max(pos2(nav.right() + if wide { 28.0 } else { 18.0 }, all.top() + if wide { 4.0 } else { 48.0 }), all.max);
     let shift = vec2(0.0, if down == 1 { 14.0 } else { -14.0 } * (1.0 - k));
-    app.feats.page(now, PAGES.len());
+    app.feats.page(app.set_page as usize, PAGES.len());
     let (_, _, name, about) = PAGES[now];
     let page = app.set_page;
     let mut u = ui.new_child(egui::UiBuilder::new().id_salt(("reglages", now)).max_rect(area.translate(shift)));
@@ -263,6 +264,7 @@ pub fn settings(app: &mut App, ui: &mut Ui) {
         match page {
             SetPage::Sound => sound(app, ui, &th),
             SetPage::Window => window(app, ui, &th),
+            SetPage::Layout => super::arrange::page(app, ui, &th),
             SetPage::Capsule => capsule(app, ui, &th),
             SetPage::Full => full(app, ui, &th),
             SetPage::Games => games(app, ui, &th),
@@ -427,7 +429,12 @@ fn window(app: &mut App, ui: &mut Ui, th: &Theme) {
             app.acts.push(Action::SaveConfig);
         }
     });
-    go(ui, app, th, icon::PALETTE, "Changer le thème", View::Themes);
+    ui.horizontal(|ui| {
+        go(ui, app, th, icon::PALETTE, "Changer le thème", View::Themes);
+        if button(ui, th, icon::LAYOUT, "Changer la disposition", Kind::Quiet).clicked() {
+            app.set_page = SetPage::Layout;
+        }
+    });
 }
 fn capsule(app: &mut App, ui: &mut Ui, th: &Theme) {
     let before = app.cfg.capsule.clone();

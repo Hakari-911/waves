@@ -3,12 +3,14 @@ use super::tracks::{From, ListState, Opts, list, plain};
 use super::*;
 use crate::app::{App, Head, Page};
 use crate::cx;
+use crate::layout::{Icon, Part, Side};
 
 pub fn top_bar(app: &mut App, ui: &mut Ui) {
     let th = app.th.clone();
     // Sans barre au-dessus, celle-ci la remplace : on la tient pour déplacer la fenêtre.
     let window = ui.ctx().viewport_rect();
-    let whole = Rect::from_min_max(window.min, pos2(window.right(), ui.max_rect().top() + 46.0));
+    let row = ui.max_rect();
+    let whole = if app.cfg.layout.search == Side::Top { Rect::from_min_max(window.min, pos2(window.right(), row.top() + 46.0)) } else { Rect::from_x_y_ranges(window.x_range(), row.top() - 8.0..=row.top() + 46.0) };
     if titlebar::place(app) != crate::config::BarPlace::Above {
         titlebar::grip(app, ui, whole);
     }
@@ -73,16 +75,49 @@ struct Spot {
     hovered: bool,
     scale: f32,
 }
+/// Icône, nom et page d'un élément de la barre.
+pub fn rail_item(i: Icon) -> (&'static str, &'static str, View) {
+    match i {
+        Icon::Home => (icon::HOUSE, "Accueil", View::Home),
+        Icon::Search => (icon::MAGNIFYING_GLASS, "Recherche", View::Search),
+        Icon::Liked => (icon::HEART, "Titres likés", View::Liked),
+        Icon::Albums => (icon::VINYL_RECORD, "Albums enregistrés", View::Albums),
+        Icon::Queue => (icon::QUEUE, "File d'attente", View::Queue),
+        Icon::Video => (icon::FILM_STRIP, "Musiques d'une vidéo", View::Video),
+        Icon::Gap => (icon::ARROWS_OUT_LINE_HORIZONTAL, "Espace", View::Home),
+        Icon::Themes => (icon::PALETTE, "Thèmes", View::Themes),
+        Icon::Settings => (icon::GEAR_SIX, "Paramètres", View::Settings),
+    }
+}
+/// Centre de chaque icône le long de la barre : le premier groupe au début, le second à la fin.
+/// Un seul groupe dans une barre couchée se place au milieu, comme un dock.
+fn rail_places(from: f32, to: f32, first: usize, last: usize, center: bool) -> Vec<f32> {
+    const STEP: f32 = 48.0;
+    let n = (first + last) as f32;
+    // Trop d'icônes pour la place : elles se serrent.
+    let step = STEP.min((to - from) / (n + if last > 0 { 0.4 } else { 0.0 }).max(1.0));
+    let start = if center && last == 0 { (from + to - step * n) / 2.0 } else { from };
+    (0..first).map(|k| start + step * (k as f32 + 0.5)).chain((0..last).map(|k| to - step * (last - k) as f32 + step * 0.5)).collect()
+}
 pub fn rail(app: &mut App, ui: &mut Ui) {
     let th = app.th.clone();
-    let glass = th.glass > 0.0;
+    let (glass, tall) = (th.glass > 0.0, app.cfg.layout.rail.tall());
     // Dessous, dans l'ordre : les plaques de verre, la goutte du survol, la pastille de la page ouverte.
     let [plates, ghost, under] = std::array::from_fn(|_| ui.painter().add(egui::Shape::Noop));
+    let (first, last) = app.cfg.layout.groups();
+    let all = ui.max_rect();
+    let edge = if glass { 1.0 } else { 0.0 };
+    let (from, to) = if tall { (all.top() + edge, all.bottom() - edge) } else { (all.left() + 12.0, all.right() - 12.0) };
+    let places = rail_places(from, to, first.len(), last.len(), !tall);
+    let gap = places.windows(2).map(|w| w[1] - w[0]).fold(48.0, f32::min);
     let mut spots: Vec<Spot> = vec![];
-    let mut item = |ui: &mut Ui, ic: &'static str, tip: &str, v: View| {
+    for (i, at) in first.iter().chain(&last).zip(places) {
+        let (ic, tip, v) = rail_item(*i);
         let on = app.view == v;
-        let (rect, r) = ui.allocate_exact_size(vec2(60.0, 46.0), Sense::click());
-        let sq = Rect::from_center_size(rect.center(), Vec2::splat(40.0));
+        let c = if tall { pos2(all.center().x, at) } else { pos2(at, all.center().y) };
+        let sq = Rect::from_center_size(c, Vec2::splat(40.0f32.min(gap - 2.0)));
+        let cell = Rect::from_center_size(c, if tall { vec2(all.width(), gap) } else { vec2(gap, all.height()) });
+        let r = ui.interact(cell, ui.scope_id().with(ic), Sense::click());
         let (t, h) = (ui.ctx().animate_bool(r.id.with("ouvert"), on), hover_t(ui, &r));
         if !glass {
             if !on {
@@ -112,65 +147,61 @@ pub fn rail(app: &mut App, ui: &mut Ui) {
             fx::start(ui.ctx(), id.with("clic"), 0);
             app.acts.push(Action::Go(v));
         }
-    };
-    let edge = if glass { 1.0 } else { 0.0 };
-    ui.spacing_mut().item_spacing.y = 2.0;
-    ui.add_space(edge);
-    item(ui, icon::HOUSE, "Accueil", View::Home);
-    item(ui, icon::MAGNIFYING_GLASS, "Recherche", View::Search);
-    item(ui, icon::HEART, "Titres likés", View::Liked);
-    item(ui, icon::VINYL_RECORD, "Albums enregistrés", View::Albums);
-    item(ui, icon::QUEUE, "File d'attente", View::Queue);
-    item(ui, icon::FILM_STRIP, "Musiques d'une vidéo", View::Video);
-    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add_space(edge);
-        item(ui, icon::GEAR_SIX, "Paramètres", View::Settings);
-        item(ui, icon::PALETTE, "Thèmes", View::Themes);
-    });
-    let (id, ctx) = (egui::Id::unique("rail-pastille"), ui.ctx().clone());
+    }
+    if spots.is_empty() {
+        return;
+    }
+    let (id, ctx) = (egui::Id::unique(("rail-pastille", tall)), ui.ctx().clone());
     let open = spots.iter().find(|s| s.on).map(|s| s.rect);
     let a = ctx.animate_bool(id.with("visible"), open.is_some());
     if glass {
-        return liquid(ui, &th, id, a, &spots, [plates, ghost, under]);
+        return liquid(ui, &th, id, a, &spots, first.len(), tall, [plates, ghost, under]);
     }
-    let y = match open {
-        Some(sq) => Some(fx::glide(&ctx, id, sq.top(), 16.0)),
+    let along = |r: Rect| if tall { r.top() - all.top() } else { r.left() - all.left() };
+    let at = match open {
+        Some(sq) => Some(fx::glide(&ctx, id, along(sq), 16.0)),
         None => fx::hold(&ctx, id),
     };
-    if let Some(y) = y.filter(|_| a > 0.0) {
-        let pill = Rect::from_min_size(pos2(ui.max_rect().left() + 10.0, y), Vec2::splat(40.0));
-        ui.painter().set(under, egui::epaint::RectShape::filled(pill, th.rad(), th.primary.0.gamma_multiply(a)));
+    if let Some(at) = at.filter(|_| a > 0.0) {
+        let size = spots[0].rect.size();
+        let min = if tall { pos2(all.center().x - size.x / 2.0, all.top() + at) } else { pos2(all.left() + at, all.center().y - size.y / 2.0) };
+        ui.painter().set(under, egui::epaint::RectShape::filled(Rect::from_min_size(min, size), th.rad(), th.primary.0.gamma_multiply(a)));
     }
 }
 /// Barre en verre : deux plaques en pilule, une goutte qui coule vers la page ouverte, une autre sous la souris.
-fn liquid(ui: &Ui, th: &Theme, id: egui::Id, a: f32, spots: &[Spot], [plates, ghost, under]: [egui::layers::ShapeIdx; 3]) {
+#[allow(clippy::too_many_arguments)]
+fn liquid(ui: &Ui, th: &Theme, id: egui::Id, a: f32, spots: &[Spot], first: usize, tall: bool, [plates, ghost, under]: [egui::layers::ShapeIdx; 3]) {
     const TALL: f32 = 40.0;
     let ctx = ui.ctx();
     let plate = |l: &[Spot]| {
+        if l.is_empty() {
+            return egui::Shape::Noop;
+        }
         let r = l.iter().fold(Rect::NOTHING, |r, s| r.union(s.rect)).expand(4.0);
         egui::Shape::Vec(vec![egui::epaint::RectShape::filled(r, CornerRadius::same(24), th.panel.0).into(), glass::pane(ui, th, r, 24.0)])
     };
-    let (up, down) = spots.split_at(6);
+    let (up, down) = spots.split_at(first);
     ui.painter().set(plates, egui::Shape::Vec(vec![plate(up), plate(down)]));
 
     // Les places se comptent depuis le haut de la barre : si toute la colonne bouge, la goutte la suit d'un bloc.
-    let (x, base) = (spots[0].rect.center().x, spots[0].rect.top());
+    let start = |r: Rect| if tall { r.top() } else { r.left() };
+    let (mid, base) = (spots[0].rect.center(), start(spots[0].rect));
     let shape = |d: glass::Drop, alpha: f32| {
         // Le même volume : plus elle s'allonge, plus elle est fine ; tassée, elle s'élargit.
         let s = d.stretch(TALL).clamp(-0.3, 1.0);
         let w = TALL * (1.0 - if s > 0.0 { 0.24 } else { 0.5 } * s);
-        let r = Rect::from_x_y_ranges(x - w / 2.0..=x + w / 2.0, base + d.top..=base + d.bottom);
+        let long = base + d.top..=base + d.bottom;
+        let r = if tall { Rect::from_x_y_ranges(mid.x - w / 2.0..=mid.x + w / 2.0, long) } else { Rect::from_x_y_ranges(long, mid.y - w / 2.0..=mid.y + w / 2.0) };
         (r, glass::drop_shape(ui, th, r, w / 2.0, d.lift(), alpha))
     };
-    let over = spots.iter().find(|s| s.hovered && !s.on).map(|s| s.rect.top() - base);
+    let over = spots.iter().find(|s| s.hovered && !s.on).map(|s| start(s.rect) - base);
     let g = ctx.animate_bool_with_time(id.with("survol"), over.is_some(), 0.16 * th.animation);
     let gone = ctx.data(|d| d.get_temp::<f32>(id.with("efface"))).unwrap_or(0.0) <= 0.0;
     ctx.data_mut(|d| d.insert_temp(id.with("efface"), g));
     if let Some(d) = glass::flow(ctx, id.with("goutte-survol"), over, TALL, gone).filter(|_| g > 0.0) {
         ui.painter().set(ghost, shape(d, 0.5 * g).1);
     }
-    let main = glass::flow(ctx, id.with("goutte"), spots.iter().find(|s| s.on).map(|s| s.rect.top() - base), TALL, false).filter(|_| a > 0.0);
+    let main = glass::flow(ctx, id.with("goutte"), spots.iter().find(|s| s.on).map(|s| start(s.rect) - base), TALL, false).filter(|_| a > 0.0);
     let (rect, lift) = main.map_or((Rect::NOTHING, 0.0), |d| {
         let (r, s) = shape(d, a);
         ui.painter().set(under, s);
@@ -178,7 +209,8 @@ fn liquid(ui: &Ui, th: &Theme, id: egui::Id, a: f32, spots: &[Spot], [plates, gh
     });
     for s in spots {
         // La couleur suit la goutte : une icône s'allume quand elle passe dessous, et grossit comme sous une loupe.
-        let k = ((rect.bottom().min(s.rect.bottom()) - rect.top().max(s.rect.top())) / TALL).clamp(0.0, 1.0) * a;
+        let common = rect.intersect(s.rect).size();
+        let k = (if tall { common.y } else { common.x } / TALL).clamp(0.0, 1.0) * a;
         let h = ctx.animate_bool_responsive(id.with(("icone", s.ic)), s.hovered);
         let c = mix(mix(th.text_dim.0, th.text.0, h), th.primary.0, k);
         let size = 21.0 * s.scale * (1.0 + 0.05 * h + 0.24 * lift * k);
@@ -422,23 +454,29 @@ pub fn home(app: &mut App, ui: &mut Ui) {
         ui.label(egui::RichText::new(hello).font(FontId::new(26.0, semi())));
         setup::update_notice(ui, &mut c, &app.update);
         setup::player_notice(ui, &mut c, &app.solo_state, app.cfg.player.map(|p| (p, &app.app_state)), &app.cfg.output, app.solo_build.as_ref().map(|b| b.left(crate::soloist::now())));
-        if !app.home.recent.is_empty() {
-            section(ui, "Reprendre l'écoute");
-            quick(ui, &mut c, &app.home.recent);
-        }
-        if !app.playlists.is_empty() {
-            section(ui, "Tes playlists");
-            let n = (((ui.available_width() + 4.0) / 172.0).floor().max(1.0) as usize).min(app.playlists.len());
-            grid(ui, &mut c, &app.playlists[..n], playlist_tile);
-        }
-        if !app.home.top.is_empty() {
-            section(ui, "Tes titres du mois");
-            plain(ui, &mut c, &app.home.top, 8);
-        }
-        if !app.home.artists.is_empty() {
-            section(ui, "Tes artistes du mois");
-            let n = (((ui.available_width() + 4.0) / 172.0).floor().max(1.0) as usize * 2).min(app.home.artists.len());
-            grid(ui, &mut c, &app.home.artists[..n], artist_tile);
+        for (part, on) in &app.cfg.layout.home {
+            match part {
+                _ if !on => {}
+                Part::Resume if !app.home.recent.is_empty() => {
+                    section(ui, "Reprendre l'écoute");
+                    quick(ui, &mut c, &app.home.recent);
+                }
+                Part::Playlists if !app.playlists.is_empty() => {
+                    section(ui, "Tes playlists");
+                    let n = (((ui.available_width() + 4.0) / 172.0).floor().max(1.0) as usize).min(app.playlists.len());
+                    grid(ui, &mut c, &app.playlists[..n], playlist_tile);
+                }
+                Part::Tracks if !app.home.top.is_empty() => {
+                    section(ui, "Tes titres du mois");
+                    plain(ui, &mut c, &app.home.top, 8);
+                }
+                Part::Artists if !app.home.artists.is_empty() => {
+                    section(ui, "Tes artistes du mois");
+                    let n = (((ui.available_width() + 4.0) / 172.0).floor().max(1.0) as usize * 2).min(app.home.artists.len());
+                    grid(ui, &mut c, &app.home.artists[..n], artist_tile);
+                }
+                _ => {}
+            }
         }
         if app.home.recent.is_empty() && app.home.top.is_empty() {
             ui.add_space(16.0);

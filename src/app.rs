@@ -378,6 +378,8 @@ pub enum SetPage {
     Feats,
     Log,
     About,
+    /// Ajoutée plus tard : son rang ici sert au succès « Curieux », il ne doit pas décaler les autres.
+    Layout,
 }
 struct Toast {
     text: String,
@@ -532,6 +534,8 @@ pub struct App {
     launches: Arc<AtomicU64>,
     /// Déplacements dans les playlists, envoyés un par un et dans l'ordre : chacun compte sur le précédent.
     moves: mpsc::Sender<Moved>,
+    /// Bas de la page à l'écran, pour y poser les messages.
+    floor: f32,
     /// Volume d'avant la coupure du son.
     loud: u8,
     aim: Option<Aim>,
@@ -751,6 +755,7 @@ impl App {
             launches: Default::default(),
             moves,
             loud: 50,
+            floor: 0.0,
             aim: None,
             auto_play: None,
             kept_text: String::new(),
@@ -3523,6 +3528,65 @@ impl App {
         r
     }
 
+    /// Pose chaque bloc de son côté, du bord vers le centre ; la page prend ce qui reste.
+    fn arrange(&mut self, root: &mut egui::Ui, glass: bool) {
+        use crate::layout::{Block, Side};
+        let none = egui::Frame::NONE;
+        let (behind_lib, behind) = (root.painter().add(egui::Shape::Noop), root.painter().add(egui::Shape::Noop));
+        let order = self.cfg.layout.order(!self.cfg.library_hidden);
+        // Sans rien en haut ou en bas, tout garde la même marge avec la fenêtre.
+        for (side, id) in [(Side::Top, "vide-haut"), (Side::Bottom, "vide-bas")] {
+            if !order.iter().any(|x| x.1 == side) {
+                if side == Side::Top { egui::Panel::top(id) } else { egui::Panel::bottom(id) }.show_separator_line(false).resizable(false).exact_size(10.0).frame(none).show(root, |_| {});
+            }
+        }
+        // Ce qui touche déjà chaque bord : un bloc sans voisin garde une marge avec la fenêtre.
+        let (mut left, mut right) = (false, false);
+        let mut lib = None;
+        for (n, (block, side)) in order.iter().copied().enumerate() {
+            let place = |id: &'static str| match side {
+                Side::Left => egui::Panel::left(id),
+                Side::Right => egui::Panel::right(egui::Id::unique((id, "droite"))),
+                Side::Top => egui::Panel::top(id),
+                Side::Bottom => egui::Panel::bottom(egui::Id::unique((id, "bas"))),
+            }.show_separator_line(false);
+            match block {
+                Block::Search => {
+                    let (top, bottom) = if side == Side::Top { (10, 8) } else if n + 1 == order.len() || order[n + 1].1 != Side::Bottom { (8, 10) } else { (8, 8) };
+                    place("haut").frame(none.inner_margin(egui::Margin { left: 14, right: 14, top, bottom })).show(root, |ui| ui::pages::top_bar(self, ui));
+                }
+                Block::Player => {
+                    let m = if !self.th.floating_player { egui::Margin::ZERO } else if side == Side::Top { egui::Margin { left: 10, right: 10, top: 2, bottom: 10 } } else { egui::Margin { left: 10, right: 10, top: 8, bottom: 10 } };
+                    place("lecteur").frame(none.inner_margin(m)).show(root, |ui| ui::player::show(self, ui));
+                }
+                Block::Rail => {
+                    let p = place("rail").resizable(false).frame(none);
+                    if side.tall() { p.exact_size(60.0) } else { p.exact_size(56.0) }.show(root, |ui| ui::pages::rail(self, ui));
+                }
+                Block::Library => {
+                    // Une marge de chaque côté qu'aucun autre bloc ne touche.
+                    let out = match side { Side::Left if !left => egui::Margin { left: 10, ..Default::default() }, Side::Right if !right => egui::Margin { right: 10, ..Default::default() }, _ => egui::Margin::ZERO };
+                    let r = place("bibliotheque").resizable(true).default_size(self.cfg.library_width).size_range(190.0..=400.0).frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(10).outer_margin(out)).show(root, |ui| ui::pages::library(self, ui)).response.rect;
+                    self.cfg.library_width = r.width();
+                    lib = Some(r - out);
+                }
+                Block::Page => {}
+            }
+            match side { Side::Left => left = true, Side::Right => right = true, _ => {} }
+        }
+        let after = |s: Side| order.iter().rev().find(|x| x.1 == s).map(|x| x.0);
+        // Contre la barre d'icônes, l'écart est déjà dans sa largeur.
+        let gap = |s: Side| match after(s) { None => 10, Some(Block::Rail) => 0, _ => 8 };
+        let out = egui::Margin { left: gap(Side::Left), right: gap(Side::Right), top: 0, bottom: 0 };
+        let page = egui::CentralPanel::default().frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(egui::Margin { left: 22, right: 14, top: 16, bottom: 6 }).outer_margin(out)).show(root, |ui| self.content(ui)).response.rect - out;
+        self.floor = page.bottom();
+        if glass {
+            if let Some(r) = lib {
+                root.painter().set(behind_lib, ui::glass::pane(root, &self.th, r, self.th.radius));
+            }
+            root.painter().set(behind, ui::glass::pane(root, &self.th, page, self.th.radius));
+        }
+    }
     fn overlays(&mut self, ctx: &egui::Context) {
         ui::tracks::ghost(ctx, &mut self.images, &self.th);
         ui::pages::list_ghost(ctx, &mut self.images, &self.th, &self.playlists);
@@ -3564,7 +3628,8 @@ impl App {
         ui::feats::banner(self, ctx);
         self.toasts.retain(|t| t.since.elapsed() < Duration::from_millis(if t.bad { 7000 } else { 3200 }));
         let area = ctx.content_rect();
-        let mut y = area.bottom() - if self.now.track.is_some() { 118.0 } else { 34.0 };
+        // Juste au-dessus du bas de la page, où que soit le lecteur.
+        let mut y = if self.floor > 100.0 && matches!(self.session, Session::In) { self.floor.min(area.bottom()) - 22.0 } else { area.bottom() - 34.0 };
         for t in self.toasts.iter().rev() {
             let life = if t.bad { 7.0 } else { 3.2 };
             let s = t.since.elapsed().as_secs_f32();
@@ -3773,25 +3838,7 @@ impl eframe::App for App {
         let film = (self.th.glass > 0.0 && !covered).then(|| self.th.see_through());
         let solid = film.as_ref().map(|f| std::mem::replace(&mut self.th, f.clone()));
         if inside && !covered {
-            let none = egui::Frame::NONE;
-            egui::Panel::top("haut").show_separator_line(false).frame(none.inner_margin(egui::Margin { left: 14, right: 14, top: 10, bottom: 8 })).show(root, |ui| ui::pages::top_bar(self, ui));
-            let m = if self.th.floating_player { egui::Margin { left: 10, right: 10, top: 8, bottom: 10 } } else { egui::Margin::ZERO };
-            egui::Panel::bottom("lecteur").show_separator_line(false).frame(none.inner_margin(m)).show(root, |ui| ui::player::show(self, ui));
-            egui::Panel::left("rail").resizable(false).show_separator_line(false).exact_size(60.0).frame(none).show(root, |ui| ui::pages::rail(self, ui));
-            let (behind_lib, behind) = (root.painter().add(egui::Shape::Noop), root.painter().add(egui::Shape::Noop));
-            let lib = (!self.cfg.library_hidden).then(|| egui::Panel::left("bibliotheque").resizable(true).show_separator_line(false).default_size(self.cfg.library_width).size_range(190.0..=400.0).frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(10)).show(root, |ui| ui::pages::library(self, ui)).response.rect);
-            if let Some(r) = lib {
-                self.cfg.library_width = r.width();
-            }
-            let page = egui::CentralPanel::default().frame(none.fill(self.th.panel.0).corner_radius(self.th.rad()).inner_margin(egui::Margin { left: 22, right: 14, top: 16, bottom: 6 }).outer_margin(egui::Margin { left: 8, right: 10, top: 0, bottom: 0 })).show(root, |ui| self.content(ui));
-            if film.is_some() {
-                let m = page.response.rect;
-                let page = Rect::from_min_max(pos2(m.left() + 8.0, m.top()), pos2(m.right() - 10.0, m.bottom()));
-                if let Some(r) = lib {
-                    root.painter().set(behind_lib, ui::glass::pane(root, &self.th, r, self.th.radius));
-                }
-                root.painter().set(behind, ui::glass::pane(root, &self.th, page, self.th.radius));
-            }
+            self.arrange(root, film.is_some());
         } else if !inside {
             ui::setup::login(self, root);
         }
@@ -3888,6 +3935,18 @@ mod capture {
             // La vraie souris de l'utilisateur ne doit pas troubler l'essai.
             raw.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. } | egui::Event::PointerGone));
             let (step, f) = (self.capture.step, self.capture.frames);
+            // Gestes écrits dans un fichier, une ligne chacun : image, x, y dans la fenêtre, puis « va », « prend », « lache » ou « roule n ».
+            if let Some(t) = std::env::var_os("WAVES_GESTES").and_then(|p| std::fs::read_to_string(p).ok()) {
+                for l in t.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).filter(|l| l.len() >= 4 && l[0].parse() == Ok(f)) {
+                    let pos = pos2(l[1].parse().unwrap_or(0.0), l[2].parse().unwrap_or(0.0));
+                    raw.events.push(egui::Event::PointerMoved(pos));
+                    match l[3] {
+                        "roule" => raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, l[4].parse().unwrap_or(0.0)), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE, source: egui::MouseWheelSource::Wheel }),
+                        "va" => {}
+                        k => raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: k == "prend", modifiers: Modifiers::NONE }),
+                    }
+                }
+            }
             let mut at = |x: f32, y: f32, press: Option<bool>| {
                 let pos = pos2(x, y + 31.0);
                 raw.events.push(egui::Event::PointerMoved(pos));
@@ -3968,7 +4027,7 @@ mod capture {
                 self.capture.step = n;
             }
             self.capture.frames += 1;
-            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "liquide", "palette", "ranger", "barres", "connexion"];
+            let names = ["accueil", "playlist", "likes", "recherche", "artiste", "album", "file", "video", "themes", "themes-formes", "parametres", "aube", "braise", "menu", "avance", "couleur", "volume", "petite", "suggestions", "glisser", "depose", "encore", "refuse", "deplace", "place", "hors", "effets", "barre", "pause", "galerie", "liquide", "palette", "ranger", "barres", "dispos", "connexion"];
             let Some(name) = names.get(self.capture.step) else { return ctx.send_viewport_cmd(egui::ViewportCommand::Close) };
             if self.capture.frames == 1 {
                 match *name {
@@ -4019,7 +4078,7 @@ mod capture {
                         self.go(View::Search);
                     }
                     "pause" => self.now.playing = false,
-                    "liquide" | "barres" => self.go(View::Home),
+                    "liquide" | "barres" | "dispos" => self.go(View::Home),
                     "ranger" => {
                         self.set_theme(usual(), ctx);
                         self.go(View::Playlist("demo0".into()));
@@ -4041,7 +4100,24 @@ mod capture {
                     }
                 }
             }
-            let len = if *name == "barres" { 420 } else if matches!(*name, "liquide" | "palette" | "ranger") { 200 } else { 70 };
+            let len = if *name == "barres" { 420 } else if *name == "dispos" { 640 } else if matches!(*name, "liquide" | "palette" | "ranger") { 200 } else { 70 };
+            if *name == "dispos" {
+                let (f, list) = (self.capture.frames as usize, crate::layout::presets());
+                if let Some((_, l, shown)) = list.get(f / 40) {
+                    (self.cfg.layout, self.cfg.library_hidden) = (l.clone(), !shown);
+                } else if f == 40 * list.len() {
+                    (self.cfg.layout, self.cfg.library_hidden) = (Default::default(), false);
+                    self.set_page = SetPage::Layout;
+                    self.go(View::Settings);
+                }
+                if f % 40 == 38 {
+                    let path = dir.join(format!("film-{f:03}.png"));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img: Arc<egui::ColorImage>| {
+                        let raw: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
+                        let _ = image::save_buffer(path, &raw, img.width() as u32, img.height() as u32, image::ColorType::Rgba8);
+                    })));
+                }
+            }
             if *name == "barres" {
                 use crate::config::{Bar, BarButtons as B, BarPlace as P};
                 let f = self.capture.frames as usize;

@@ -45,10 +45,11 @@ fn between(e: f32, from: f32, to: f32) -> f32 {
 pub fn card(big: Rect, small: Rect, e: f32) -> Rect {
     Rect::from_min_max(big.min.lerp(small.min, e), big.max.lerp(small.max, e))
 }
-/// Partie de l'image visible dans la carte : pleine largeur, calée en bas pour garder la barre de lecture.
-pub fn crop(card: Vec2, image: Vec2) -> Rect {
+/// Partie de l'image visible dans la carte : pleine largeur, calée du côté de la barre de lecture.
+pub fn crop(card: Vec2, image: Vec2, top: bool) -> Rect {
     let full = card.x * image.y / image.x.max(1.0);
-    Rect::from_min_max(pos2(0.0, (1.0 - card.y / full.max(1.0)).max(0.0)), pos2(1.0, 1.0))
+    let part = (card.y / full.max(1.0)).min(1.0);
+    if top { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, part)) } else { Rect::from_min_max(pos2(0.0, 1.0 - part), pos2(1.0, 1.0)) }
 }
 
 pub fn show(app: &mut App, ctx: &egui::Context, shot: Option<&TextureHandle>) {
@@ -96,7 +97,7 @@ pub fn show(app: &mut App, ctx: &egui::Context, shot: Option<&TextureHandle>) {
         p.rect_filled(c, rad, mix(th.card.0, ground, ink));
         if let Some(t) = shot {
             let a = 1.0 - between(e, 0.5, 0.9);
-            p.add(egui::epaint::RectShape::filled(c, rad, Color32::WHITE.gamma_multiply(a)).with_texture(t.id(), crop(c.size(), t.resolution_vec2())));
+            p.add(egui::epaint::RectShape::filled(c, rad, Color32::WHITE.gamma_multiply(a)).with_texture(t.id(), crop(c.size(), t.resolution_vec2(), app.cfg.layout.player == crate::layout::Side::Top)));
         } else {
             // Pas d'image récente de la fenêtre : la carte porte le logo.
             let mut u = ui.new_child(egui::UiBuilder::new().max_rect(c));
@@ -136,8 +137,9 @@ mod tests {
     }
     #[test]
     fn l_image_reste_calee_sur_le_lecteur() {
-        assert_eq!(crop(vec2(1200.0, 800.0), vec2(1200.0, 800.0)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
-        let r = crop(vec2(372.0, 116.0), vec2(1200.0, 800.0));
+        assert_eq!(crop(vec2(1200.0, 800.0), vec2(1200.0, 800.0), false), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)));
+        assert_eq!(crop(vec2(372.0, 116.0), vec2(1200.0, 800.0), true).min.y, 0.0);
+        let r = crop(vec2(372.0, 116.0), vec2(1200.0, 800.0), false);
         assert!(r.max.y == 1.0 && (r.height() - 116.0 / 248.0).abs() < 1e-4);
     }
     #[test]

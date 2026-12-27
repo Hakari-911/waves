@@ -74,7 +74,7 @@ fn dark(th: &Theme) -> Color32 {
 }
 /// Réglage appliqué : sans la recherche où se fondre, comme à la connexion, la barre reste à part.
 pub fn place(app: &App) -> BarPlace {
-    let inside = matches!(app.session, crate::app::Session::In);
+    let inside = matches!(app.session, crate::app::Session::In) && app.cfg.layout.search == crate::layout::Side::Top;
     if app.cfg.bar.place == BarPlace::Merged && !inside { BarPlace::Above } else { app.cfg.bar.place }
 }
 

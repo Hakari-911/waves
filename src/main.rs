@@ -13,6 +13,7 @@ mod feats;
 mod games;
 mod images;
 mod install;
+mod layout;
 mod lyrics;
 mod model;
 mod now;

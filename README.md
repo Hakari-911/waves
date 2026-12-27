@@ -35,6 +35,19 @@ Licence : GPL-3.0-or-later (imposée par `songrec-lib`, qui calcule l'empreinte 
 <!-- journal -->
 
 <details open>
+<summary><b>1.10.0</b> · 27 décembre 2026 · Disposition au choix</summary>
+
+### Ajouté
+- Page « Disposition » dans Paramètres : une maquette de Waves dont on attrape les blocs pour les poser ailleurs
+- Recherche et lecteur en haut ou en bas, barre d'icônes sur n'importe quel côté, playlists à gauche ou à droite
+- Changer l'ordre des icônes, des sections de l'accueil et des boutons du lecteur, ou les cacher
+- Six dispositions toutes prêtes : Classique, Miroir, Dock, Tout en haut, Encadré et Épuré
+
+### Modifié
+- Avec l'effet de verre, la goutte de la barre d'icônes coule aussi quand la barre est couchée
+
+</details>
+<details>
 <summary><b>1.9.0</b> · 27 décembre 2026 · Barre du haut au choix</summary>
 
 ### Ajouté

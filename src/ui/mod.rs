@@ -1,4 +1,5 @@
 //! Petits composants communs à toutes les pages.
+pub mod arrange;
 pub mod choice;
 pub mod colors;
 pub mod feats;

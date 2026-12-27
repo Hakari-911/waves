@@ -1,6 +1,7 @@
-//! Lecteur en bas de la fenêtre.
+//! Lecteur : la barre du bas, ou du haut.
 use super::*;
 use crate::app::{App, AppState, SoloState};
+use crate::layout::Tool;
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let th = app.th.clone();
@@ -15,8 +16,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let side = (rect.width() * 0.27).clamp(236.0, 340.0);
         let child = |ui: &mut Ui, id: &str, r: Rect, l: egui::Layout| ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(r).layout(l));
 
-        // À gauche : ce qui joue.
-        let img = Rect::from_min_size(pos2(rect.left(), rect.center().y - 28.0), Vec2::splat(56.0));
+        // D'un côté, ce qui joue ; de l'autre, les boutons.
+        let swap = app.cfg.layout.swapped;
+        let left = if swap { rect.right() - side } else { rect.left() };
+        let img = Rect::from_min_size(pos2(left, rect.center().y - 28.0), Vec2::splat(56.0));
         if let Some(t) = app.now.track.clone() {
             cover(ui, &mut app.images, &th, t.cover.small.as_deref(), img, false, icon::MUSIC_NOTE);
             app.scene.from = img;
@@ -25,7 +28,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             if r.clicked() {
                 app.acts.push(Action::Full(true));
             }
-            let tx = Rect::from_min_max(pos2(img.right() + 12.0, rect.center().y - 20.0), pos2(rect.left() + side - 40.0, rect.center().y + 20.0));
+            let tx = Rect::from_min_max(pos2(img.right() + 12.0, rect.center().y - 20.0), pos2(left + side - 40.0, rect.center().y + 20.0));
             // Un nouveau titre entre par le côté où l'on va.
             let (id, back) = (egui::Id::unique("titre-montre"), ui.data(|d| d.get_temp::<bool>(egui::Id::unique("recule"))).unwrap_or(false));
             if ui.data(|d| d.get_temp::<String>(id)).is_some_and(|u| u != t.uri) {
@@ -50,7 +53,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         } else {
             ui.painter().rect_filled(img, 4, th.selected.0);
             ui.painter().text(img.center(), Align2::CENTER_CENTER, icon::MUSIC_NOTE, FontId::proportional(24.0), th.text_dim.0);
-            line(ui, Rect::from_min_max(pos2(img.right() + 12.0, rect.top()), pos2(rect.left() + side, rect.bottom())), "Rien en lecture", FontId::proportional(14.0), th.text_dim.0);
+            line(ui, Rect::from_min_max(pos2(img.right() + 12.0, rect.top()), pos2(left + side, rect.bottom())), "Rien en lecture", FontId::proportional(14.0), th.text_dim.0);
         }
 
         // Au centre : commandes et avancement.
@@ -62,36 +65,62 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         let long = (mid.width() - 104.0).clamp(60.0, 620.0);
         timeline(app, ui, &th, pos2(mid.center().x, mid.bottom() - 9.0), long, 12.0, th.text_dim.0, false);
 
-        // À droite : volume, appareil, file.
-        let right = Rect::from_min_max(pos2(rect.right() - side, rect.top()), rect.max);
-        let mut c = child(ui, "options", right, egui::Layout::right_to_left(egui::Align::Center));
+        // Les boutons gardent leur ordre à l'écran, calés contre le bord.
+        let zone = if swap { Rect::from_min_max(rect.min, pos2(rect.left() + side, rect.bottom())) } else { Rect::from_min_max(pos2(rect.right() - side, rect.top()), rect.max) };
+        let way = if swap { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        let mut c = child(ui, "options", zone, way);
         c.spacing_mut().item_spacing.x = 4.0;
-        if icon_btn(&mut c, &th, icon::CORNERS_OUT, 32.0, false, "Plein écran (F11)").clicked() {
-            app.acts.push(Action::Full(true));
+        let mut list: Vec<Tool> = app.cfg.layout.tools.iter().filter(|x| x.1).map(|x| x.0).collect();
+        if !swap {
+            list.reverse();
         }
-        volume(app, &mut c, &th, 32.0, (side - 262.0).clamp(46.0, 110.0));
-        if icon_btn(&mut c, &th, icon::PICTURE_IN_PICTURE, 32.0, app.mini, "Mini-lecteur (Ctrl+M)").clicked() {
-            app.acts.push(Action::Mini);
-        }
-        let away = app.cfg.output != "ce-pc";
-        let r = icon_btn(&mut c, &th, icon::DEVICES, 32.0, away, "Choisir l'appareil");
-        if r.clicked() {
-            app.acts.push(Action::Devices);
-        }
-        egui::Popup::menu(&r).width(270.0).show(|ui| devices(app, ui, &th));
-        let q = icon_btn(&mut c, &th, icon::QUEUE, 32.0, app.view == View::Queue, "File d'attente");
-        if let Some((k, n)) = fx::progress(c.ctx(), fx::key("file"), 0.8) {
-            fx::ring(&c, q.rect.center(), 18.0, k, th.primary.0);
-            fx::plus(&c, q.rect.center_top() + vec2(0.0, 2.0), k, n, th.primary.0);
-        }
-        if q.clicked() {
-            app.acts.push(if app.view == View::Queue { Action::Back } else { Action::Go(View::Queue) });
+        for t in list {
+            tool(app, &mut c, &th, t, side);
         }
         if !app.now.quality.is_empty() && side > 300.0 {
             c.label(egui::RichText::new(icon::WAVEFORM).size(17.0).color(th.success.0)).on_hover_text(format!("Qualité : {}", app.now.quality));
         }
     });
     ui.painter().set(under, glass::pane(ui, &th, out.response.rect, rad));
+}
+
+/// Icône et nom d'un bouton du lecteur.
+pub fn tool_name(t: Tool) -> (&'static str, &'static str) {
+    match t {
+        Tool::Queue => (icon::QUEUE, "File d'attente"),
+        Tool::Devices => (icon::DEVICES, "Choisir l'appareil"),
+        Tool::Mini => (icon::PICTURE_IN_PICTURE, "Mini-lecteur"),
+        Tool::Volume => (icon::SPEAKER_HIGH, "Volume"),
+        Tool::Full => (icon::CORNERS_OUT, "Plein écran"),
+    }
+}
+fn tool(app: &mut App, c: &mut Ui, th: &Theme, t: Tool, side: f32) {
+    match t {
+        Tool::Full => if icon_btn(c, th, icon::CORNERS_OUT, 32.0, false, "Plein écran (F11)").clicked() {
+            app.acts.push(Action::Full(true));
+        },
+        Tool::Volume => volume(app, c, th, 32.0, (side - 262.0).clamp(46.0, 110.0)),
+        Tool::Mini => if icon_btn(c, th, icon::PICTURE_IN_PICTURE, 32.0, app.mini, "Mini-lecteur (Ctrl+M)").clicked() {
+            app.acts.push(Action::Mini);
+        },
+        Tool::Devices => {
+            let r = icon_btn(c, th, icon::DEVICES, 32.0, app.cfg.output != "ce-pc", "Choisir l'appareil");
+            if r.clicked() {
+                app.acts.push(Action::Devices);
+            }
+            egui::Popup::menu(&r).width(270.0).show(|ui| devices(app, ui, th));
+        }
+        Tool::Queue => {
+            let q = icon_btn(c, th, icon::QUEUE, 32.0, app.view == View::Queue, "File d'attente");
+            if let Some((k, n)) = fx::progress(c.ctx(), fx::key("file"), 0.8) {
+                fx::ring(c, q.rect.center(), 18.0, k, th.primary.0);
+                fx::plus(c, q.rect.center_top() + vec2(0.0, 2.0), k, n, th.primary.0);
+            }
+            if q.clicked() {
+                app.acts.push(if app.view == View::Queue { Action::Back } else { Action::Go(View::Queue) });
+            }
+        }
+    }
 }
 
 /// Morceaux communs au lecteur, au mini-lecteur et au plein écran.
@@ -135,15 +164,24 @@ pub fn timeline(app: &mut App, ui: &mut Ui, th: &Theme, at: egui::Pos2, long: f3
     ui.painter().text(pos2(at.x - long / 2.0 - 10.0, at.y), Align2::RIGHT_CENTER, clock(shown), FontId::proportional(font), ink);
     ui.painter().text(pos2(at.x + long / 2.0 + 10.0, at.y), Align2::LEFT_CENTER, clock(total), FontId::proportional(font), ink);
 }
-/// Barre de volume et bouton muet, de droite à gauche.
+/// Bouton muet, puis barre de volume, de gauche à droite dans les deux sens de rangement.
 pub fn volume(app: &mut App, c: &mut Ui, th: &Theme, size: f32, long: f32) {
-    let (live, done) = bar(c, th, "volume", app.now.volume as f32 / 100.0, long, "Volume");
-    if let Some(v) = live {
-        app.acts.push(Action::Volume((v * 100.0).round() as u8, done));
+    let slide = |app: &mut App, c: &mut Ui| {
+        let (live, done) = bar(c, th, "volume", app.now.volume as f32 / 100.0, long, "Volume");
+        if let Some(v) = live {
+            app.acts.push(Action::Volume((v * 100.0).round() as u8, done));
+        }
+    };
+    let back = c.layout().prefer_right_to_left();
+    if back {
+        slide(app, c);
     }
     let ic = match app.now.volume { 0 => icon::SPEAKER_X, 1..=45 => icon::SPEAKER_LOW, _ => icon::SPEAKER_HIGH };
     if icon_btn(c, th, ic, size, false, if app.now.volume == 0 { "Remettre le son (M)" } else { "Couper le son (M)" }).clicked() {
         app.acts.push(Action::Mute);
+    }
+    if !back {
+        slide(app, c);
     }
 }
 /// La molette règle le volume.
