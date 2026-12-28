@@ -31,21 +31,22 @@ pub struct Scene {
     strip: Strip,
     /// Paroles montrées ; le bouton les cache sans changer le réglage.
     pub words: bool,
-    /// On attend un clic sur la phrase entendue, pour caler les paroles.
-    pub tuning: bool,
     /// 0 : la pochette au centre ; 1 : la pochette à gauche, les paroles à droite.
     q: f32,
     /// 0 : la pochette seule ; 1 : le vinyle sorti à moitié.
     v: f32,
     /// Angle du vinyle.
     spin: f32,
+    /// Sa vitesse, en radians par seconde, et l'angle de la main qui le tient.
+    whirl: f32,
+    grip: Option<f32>,
     verse: Verse,
     /// Pochette du lecteur en bas, d'où part l'animation.
     pub from: Rect,
 }
 impl Scene {
     pub fn new() -> Self {
-        Self { open: false, window: false, k: 0.0, was_big: false, normal: None, stretched: false, asked: Instant::now(), moved: Instant::now(), phase: 0.0, quiet: false, strip: Strip::default(), words: true, tuning: false, q: 0.0, v: 0.0, spin: 0.0, verse: Verse::default(), from: Rect::from_min_size(pos2(20.0, 700.0), Vec2::splat(56.0)) }
+        Self { open: false, window: false, k: 0.0, was_big: false, normal: None, stretched: false, asked: Instant::now(), moved: Instant::now(), phase: 0.0, quiet: false, strip: Strip::default(), words: true, q: 0.0, v: 0.0, spin: 0.0, whirl: 0.0, grip: None, verse: Verse::default(), from: Rect::from_min_size(pos2(20.0, 700.0), Vec2::splat(56.0)) }
     }
     pub fn enter(&mut self) {
         (self.open, self.asked, self.moved) = (true, Instant::now(), Instant::now());
@@ -228,76 +229,10 @@ fn place_words(all: Rect, u: f32, text: Vec2, v: f32) -> (Rect, Rect, Rect) {
     let words = Rect::from_min_max(pos2(cover.right() + gap, all.top() + 40.0 * u), pos2(cover.right() + gap + wide, all.bottom() - 185.0 * u));
     (cover, Rect::from_min_size(pos2(left, cover.bottom() + 24.0 * u), text), words)
 }
-/// Un vinyle dessiné, avec la pochette au milieu : ronde et tournante, comme Kyou l'a voulue, alors que
-/// Spotify demande de ne pas la découper. L'autre, à côté, reste entière. Sans image, la rondelle
-/// prend ses couleurs. La lumière reste en place, le disque tourne dessous.
-fn disc(ui: &Ui, c: egui::Pos2, r: f32, spin: f32, tones: [Color32; 3], hole: Color32, art: Option<egui::TextureId>) {
-    let p = ui.painter();
-    let at = |a: f32, r: f32| c + vec2(a.cos(), a.sin()) * r;
-    let arc = |from: f32, to: f32, r: f32, w: f32, color: Color32| {
-        let n = ((to - from) * r / 5.0).ceil().clamp(6.0, 90.0) as usize;
-        p.line((0..=n).map(|k| at(egui::lerp(from..=to, k as f32 / n as f32), r)).collect(), Stroke::new(w, color));
-    };
-    p.circle_filled(c, r, Color32::from_rgb(13, 13, 16));
-    p.circle_stroke(c, r - 0.6, Stroke::new(1.2, Color32::from_white_alpha(34)));
-    // Les sillons, avec un creux plus sombre entre deux morceaux.
-    let (inner, outer) = (r * 0.42, r * 0.965);
-    let step = (r * 0.013).max(2.2);
-    for k in 0..((outer - inner) / step) as usize {
-        let soft = [5, 9, 6, 12][k % 4];
-        p.circle_stroke(c, outer - k as f32 * step, Stroke::new(1.0, Color32::from_white_alpha(soft)));
-    }
-    for x in [0.55, 0.70, 0.83] {
-        p.circle_stroke(c, r * x, Stroke::new((r * 0.009).max(1.5), Color32::from_rgb(6, 6, 8)));
-    }
-    // Des reflets gravés tournent avec lui : c'est ce qui fait voir le mouvement.
-    for (k, x) in [0.49, 0.62, 0.76, 0.90].into_iter().enumerate() {
-        let a = spin + k as f32 * 1.9;
-        arc(a, a + 0.5 + 0.12 * k as f32, r * x, (r * 0.006).max(1.0), Color32::from_white_alpha(26));
-        arc(a + 2.8, a + 3.1, r * x, (r * 0.006).max(1.0), Color32::from_white_alpha(18));
-    }
-    // Deux éclats de lumière face à face, qui ondulent à peine.
-    for side in [0.0, TAU / 2.0] {
-        let mid = -0.85 + side + 0.03 * (spin * 2.0).sin();
-        let mut m = egui::Mesh::default();
-        const N: u32 = 14;
-        for k in 0..=N {
-            let t = k as f32 / N as f32 * 2.0 - 1.0;
-            let a = mid + t * 0.42;
-            let glow = Color32::from_white_alpha((30.0 * (1.0 - t * t).powi(2)) as u8);
-            m.colored_vertex(at(a, inner), glow.gamma_multiply(0.55));
-            m.colored_vertex(at(a, outer), glow);
-        }
-        for k in 0..N * 2 {
-            m.add_triangle(k, k + 1, k + 2);
-        }
-        p.add(m);
-    }
-    let label = r * 0.38;
-    p.circle_filled(c, label, tones[0]);
-    if let Some(id) = art {
-        // Un éventail de triangles : l'image tourne avec eux.
-        const N: u32 = 96;
-        let mut m = egui::Mesh::with_texture(id);
-        let mut dot = |pos, uv| m.vertices.push(egui::epaint::Vertex { pos, uv, color: Color32::WHITE });
-        dot(c, pos2(0.5, 0.5));
-        for k in 0..N {
-            let a = k as f32 / N as f32 * TAU;
-            dot(at(spin + a, label), pos2(0.5 + a.cos() * 0.5, 0.5 + a.sin() * 0.5));
-        }
-        for k in 0..N {
-            m.add_triangle(0, k + 1, (k + 1) % N + 1);
-        }
-        p.add(m);
-    } else {
-        let band = label * 0.24;
-        arc(spin, spin + 2.1, label * 0.76, band, tones[1]);
-        arc(spin + 3.3, spin + 4.6, label * 0.76, band, tones[2]);
-    }
-    // Ce cerceau cache aussi le bord des triangles.
-    p.circle_stroke(c, label, Stroke::new((r * 0.014).max(2.0), Color32::from_rgb(9, 9, 11)));
-    p.circle_filled(c, (r * 0.034).max(3.2), Color32::from_black_alpha(120));
-    p.circle_filled(c, (r * 0.026).max(2.5), hole);
+/// Vitesse du disque un instant plus tard : l'élan s'use vite quand il est fort.
+fn coast(now: f32, usual: f32, dt: f32) -> f32 {
+    let rate = 0.9 + 0.10 * now.abs().min(20.0);
+    usual + (now - usual) * (-dt * rate).exp()
 }
 fn between(e: f32, from: f32, to: f32) -> f32 {
     let t = ((e - from) / (to - from)).clamp(0.0, 1.0);
@@ -396,14 +331,30 @@ pub fn show(app: &mut App, root: &mut Ui) {
         m.add_triangle(0, 1, 2);
         m.add_triangle(0, 2, 3);
         ui.painter().add(m);
+        // Le décor d'un thème débloqué passe aussi derrière la musique, plus discret.
+        if th.decor != crate::theme::Decor::None {
+            ui.scope(|ui| {
+                ui.multiply_opacity(0.42);
+                decor::behind(ui, &th, all, true);
+            });
+        }
         sea(ui, all, u, &th, tones, app.scene.phase, calm, beat);
     });
     if calm > 0.0 && th.animation > 0.0 {
         let dt = ctx.input(|i| i.stable_dt).min(0.05) * calm;
         app.scene.phase += dt * (1.0 + 0.9 * beat[1]);
-        // Un tour en six secondes, plus calme qu'un vrai ; en pause, il ralentit et s'arrête avec les vagues.
-        app.scene.spin = (app.scene.spin + dt * TAU / 6.0) % TAU;
         ctx.request_repaint_after_secs(if app.scene.quiet { 1.0 / 30.0 } else { 1.0 / 60.0 });
+    }
+
+    // Un tour en six secondes, plus calme qu'un vrai ; en pause, il ralentit et s'arrête. Lancé à la main,
+    // il garde son élan puis revient à cette vitesse.
+    if app.scene.grip.is_none() && th.animation > 0.0 {
+        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        app.scene.whirl = coast(app.scene.whirl, TAU / 6.0 * calm, dt);
+        app.scene.spin = (app.scene.spin + app.scene.whirl * dt).rem_euclid(TAU);
+        if app.scene.whirl.abs() > 0.01 {
+            ctx.request_repaint_after_secs(if app.scene.quiet { 1.0 / 30.0 } else { 1.0 / 60.0 });
+        }
     }
 
     // Les titres glissent ensemble, pochette et noms, du côté où l'on va.
@@ -422,19 +373,14 @@ pub fn show(app: &mut App, root: &mut Ui) {
     app.seek_lyrics();
     let found = track.as_ref().and_then(|t| app.lyrics.as_ref()?.get(&t.uri));
     let split = match found {
-        _ if !app.scene.words || !app.wants_lyrics() || track.is_none() => { app.scene.tuning = false; false }
+        _ if !app.scene.words || !app.wants_lyrics() || track.is_none() => false,
         Some(crate::lyrics::Found::Later(_)) | None => app.scene.verse.split,
         Some(f) => f.readable(),
     };
-    use crate::lyrics::Found::Other;
     let missing = match found {
         Some(crate::lyrics::Found::Nothing) => "Pas de paroles pour ce titre",
         Some(crate::lyrics::Found::Instrumental) => "Titre instrumental",
         Some(crate::lyrics::Found::Later(_)) => "Les paroles ne répondent pas, nouvel essai bientôt",
-        _ if !app.scene.words || !app.wants_lyrics() => "",
-        _ if app.scene.tuning => "Clique sur la phrase que tu entends maintenant",
-        Some(Other { auto: true, .. }) => "Paroles de l'original, à la vitesse de cette version",
-        Some(Other { auto: false, .. }) if track.as_ref().is_some_and(|t| app.fits.get(&t.uri).is_empty()) => "Paroles de l'original : le chrono sert à les caler sur cette version",
         _ => "",
     };
     app.scene.verse.split = split;
@@ -463,7 +409,7 @@ pub fn show(app: &mut App, root: &mut Ui) {
 
     if c * show > 0.01 {
         low.multiply_opacity(c);
-        if (app.scene.words || app.scene.tuning) && !missing.is_empty() {
+        if app.scene.words && !missing.is_empty() {
             low.painter().text(pos2(all.center().x, y - 34.0 * u), Align2::CENTER_CENTER, missing, FontId::proportional((14.0 * u).round()), soft(&th));
         }
         commands(app, &mut low, all, u, &th);
@@ -512,10 +458,37 @@ fn slide(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, current): (f32, 
         let tints = t.cover.large.as_deref().and_then(|u| app.images.tints(u)).unwrap_or([th.primary.0, th.secondary.0, th.tertiary.0]);
         let r = img.width() * DISC / 2.0;
         let c = pos2(egui::lerp(img.center().x..=img.left() - img.width() * OUT + r, v), img.center().y);
-        ui.painter().add(egui::Shadow { offset: [0, (10.0 * u) as i8], blur: (34.0 * u).min(90.0) as u8, spread: 0, color: Color32::from_black_alpha((if th.dark { 110.0 } else { 60.0 } * v) as u8) }.as_shape(Rect::from_center_size(c, Vec2::splat(r * 2.0)), CornerRadius::same(255)));
+        ui.painter().add(egui::Shadow { offset: [0, (10.0 * u) as i8], blur: (34.0 * u).min(90.0) as u8, spread: 0, color: Color32::from_black_alpha((if th.dark { 110.0 } else { 60.0 } * v * if app.press() == super::vinyls::Press::Clear { 0.25 } else { 1.0 }) as u8) }.as_shape(Rect::from_center_size(c, Vec2::splat(r * 2.0)), CornerRadius::same(255)));
+        if current && v >= 1.0 && e >= 1.0 && !app.scene.quiet {
+            // On l'attrape par la partie qui dépasse. Seul le dessin tourne, jamais la musique.
+            let seen = Rect::from_min_max(c - Vec2::splat(r), pos2(img.left(), c.y + r));
+            let inside = |p: egui::Pos2| p.distance(c) <= r && p.x < img.left();
+            let hand = ui.interact(seen, ui.scope_id().with("disque"), Sense::drag());
+            let at = ctx.pointer_latest_pos();
+            if hand.drag_started() && ctx.input(|i| i.pointer.press_origin()).is_some_and(inside) {
+                app.scene.grip = at.map(|p| (p - c).angle());
+            }
+            if let (Some(old), Some(p), true) = (app.scene.grip, at, hand.dragged()) {
+                let now = (p - c).angle();
+                // Le plus court chemin : passer par la gauche ne fait pas un tour entier d'un coup.
+                let turn = (now - old + TAU / 2.0).rem_euclid(TAU) - TAU / 2.0;
+                let dt = ctx.input(|i| i.stable_dt).clamp(0.004, 0.05);
+                app.scene.spin = (app.scene.spin + turn).rem_euclid(TAU);
+                app.scene.whirl += ((turn / dt).clamp(-40.0, 40.0) - app.scene.whirl) * (1.0 - (-dt / 0.05).exp());
+                app.scene.grip = Some(now);
+                ctx.request_repaint();
+            } else if !hand.dragged() {
+                app.scene.grip = None;
+            }
+            if app.scene.grip.is_some() {
+                ctx.set_cursor_icon(CursorIcon::Grabbing);
+            } else if at.is_some_and(inside) && hand.hovered() {
+                ctx.set_cursor_icon(CursorIcon::Grab);
+            }
+        }
         let sharp = t.cover.full.as_deref().and_then(|u| app.images.full(u));
         let art = sharp.or_else(|| t.cover.large.as_deref().and_then(|u| app.images.get(u)));
-        disc(&ui, c, r, app.scene.spin, tints.map(|c| crest(th, c)), backdrop(th, tints[0]).0, art);
+        super::vinyls::disc(&ui, app.press(), c, r, app.scene.spin, tints.map(|c| crest(th, c)), backdrop(th, tints[0]).0, art);
     }
     ui.painter().add(egui::Shadow { offset: [0, (14.0 * u) as i8], blur: (46.0 * u).min(120.0) as u8, spread: 0, color: Color32::from_black_alpha((if th.dark { 120.0 } else { 70.0 } * e) as u8) }.as_shape(img, rad));
     if let Some(t) = track {
@@ -592,15 +565,15 @@ impl Verse {
 /// Les paroles : la ligne chantée s'allume et reste à la même hauteur, un clic y va.
 #[allow(clippy::too_many_arguments)]
 fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool), r: Rect, u: f32, opacity: f32) {
-    use crate::lyrics::current;
-    let Some((uri, long_ms)) = s.track.as_ref().map(|t| (t.uri.clone(), t.duration_ms)) else { return };
+    use crate::lyrics::{Found, Line, current};
+    let Some(uri) = s.track.as_ref().map(|t| t.uri.clone()) else { return };
     let ctx = ui.ctx().clone();
-    let Some(found) = app.lyrics.as_ref().and_then(|l| l.get(&uri)) else { return };
-    let (lines, timed) = found.at(long_ms, app.fits.get(&uri));
-    if lines.is_empty() {
-        return;
-    }
-    let tuning = now && app.scene.tuning && found.origin(0).is_some();
+    let found = app.lyrics.as_ref().and_then(|l| l.get(&uri));
+    let (lines, timed) = match found {
+        Some(Found::Synced(l)) => (l.clone(), true),
+        Some(Found::Plain(l)) => (l.iter().map(|t| Line { at: 0, text: t.clone() }).collect(), false),
+        _ => return,
+    };
     // La traduction de chaque ligne, en plus petit dessous.
     let told = match app.translated.as_ref().and_then(|t| t.get(&uri, &app.cfg.translate_to)) {
         Some(crate::translate::Told::Lines(t)) if t.len() == lines.len() => t.clone(),
@@ -647,7 +620,7 @@ fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool
     let v = &mut app.scene.verse;
     let fresh = now && v.uri != uri;
     if fresh {
-        (v.uri, v.by_hand, v.touched) = (uri.clone(), 0.0, None);
+        (v.uri, v.by_hand, v.touched) = (uri, 0.0, None);
     }
     let free = v.touched.map_or(0.0, |t| Verse::HOLD - t.elapsed().as_secs_f32());
     let base = if timed { rows[on.unwrap_or(0)].0 + rows[on.unwrap_or(0)].1 / 2.0 - eye } else { -r.height() * 0.12 };
@@ -684,16 +657,13 @@ fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool
         let lit = ctx.animate_bool_with_time(ui.scope_id().with(("ligne", i)), on == Some(i), 0.3 * speed);
         let mut color = mix(soft(th), th.text.0, lit);
         let mut a = if timed { let far = on.map_or(i, |o| i.abs_diff(o)) as f32; egui::lerp((0.58 - 0.05 * far.min(5.0))..=1.0, lit) } else { 0.9 };
-        if (timed || tuning) && now && !(tuning && lines[i].text.is_empty()) {
+        if timed && now {
             let hit = ui.interact(row.expand2(vec2(0.0, gap / 2.0)).intersect(r), ui.scope_id().with(("aller", i)), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
             let h = hover_t(&ui, &hit);
             a = a.max(0.85 * h);
             color = mix(color, th.text.0, h);
-            if tuning && h > 0.0 {
-                ui.painter().rect_filled(row.expand2(vec2(10.0 * u, gap / 2.0)).intersect(r.expand2(vec2(10.0 * u, 0.0))), th.rad(), th.primary.0.gamma_multiply(0.28 * h));
-            }
             if hit.clicked() {
-                go = Some(i);
+                go = Some(lines[i].at);
             }
         }
         ui.set_opacity(opacity * a * fade);
@@ -717,13 +687,7 @@ fn words(app: &mut App, ui: &mut Ui, th: &Theme, s: &Slide, (d, now): (f32, bool
             None => {}
         }
     }
-    if let (true, Some(at)) = (tuning, go.and_then(|i| app.lyrics.as_ref()?.get(&uri)?.origin(i))) {
-        // La phrase vient de commencer : le temps de l'entendre et de cliquer est retiré.
-        app.fits.add(&uri, (at, ms.saturating_sub(350)));
-        app.scene.tuning = false;
-        app.scene.verse.touched = None;
-        app.toast("Paroles calées. Si elles se décalent plus loin, recommence sur une autre phrase.", false);
-    } else if let Some(ms) = go.map(|i| lines[i].at) {
+    if let Some(ms) = go {
         // La vue se recale tout de suite sur la ligne choisie.
         app.scene.verse.touched = None;
         app.acts.push(Action::Seek(ms));
@@ -745,12 +709,12 @@ fn commands(app: &mut App, ui: &mut Ui, all: Rect, u: f32, th: &Theme) {
     player::transport(app, &mut c, &th, small, big);
 
     let mut c = child(ui, "options", Rect::from_min_max(pos2(all.right() - edge - far, y - big / 2.0), pos2(all.right() - edge, y + big / 2.0)), egui::Layout::right_to_left(egui::Align::Center));
-    c.spacing_mut().item_spacing.x = 5.0 * u;
-    let size = 39.0 * u;
+    c.spacing_mut().item_spacing.x = 7.0 * u;
+    let size = 41.0 * u;
     if icon_btn(&mut c, &th, icon::CORNERS_IN, size, false, "Quitter le plein écran (Échap)").clicked() {
         app.acts.push(Action::Full(false));
     }
-    player::volume(app, &mut c, &th, size, 90.0 * u);
+    player::volume(app, &mut c, &th, size, 110.0 * u);
     if let Some(t) = app.now.track.clone() {
         player::heart(app, &mut c, &th, size, t);
     }
@@ -760,16 +724,6 @@ fn commands(app: &mut App, ui: &mut Ui, all: Rect, u: f32, th: &Theme) {
     if app.wants_lyrics() && app.scene.words && icon_btn(&mut c, &th, icon::TRANSLATE, size, app.cfg.translate, if app.cfg.translate { "Cacher la traduction" } else { "Traduire les paroles" }).clicked() {
         app.cfg.translate = !app.cfg.translate;
         app.acts.push(Action::SaveConfig);
-    }
-    let timed = app.now.track.as_ref().filter(|_| app.wants_lyrics() && app.scene.words).filter(|t| app.lyrics.as_ref().and_then(|l| l.get(&t.uri)).is_some_and(|f| f.origin(0).is_some())).map(|t| t.uri.clone());
-    if let Some(uri) = timed {
-        if icon_btn(&mut c, &th, icon::TIMER, size, app.scene.tuning, if app.scene.tuning { "Annuler le calage" } else { "Caler les paroles : elles sont en avance ou en retard" }).clicked() {
-            app.scene.tuning = !app.scene.tuning;
-        }
-        if app.scene.tuning && !app.fits.get(&uri).is_empty() && icon_btn(&mut c, &th, icon::ARROW_COUNTER_CLOCKWISE, size, false, "Oublier mes calages de ce titre").clicked() {
-            app.fits.forget(&uri);
-            app.scene.tuning = false;
-        }
     }
     if icon_btn(&mut c, &th, icon::WAVEFORM, size, app.cfg.beat, if app.cfg.beat { "Les vagues ne suivent plus la musique" } else { "Les vagues suivent la musique" }).clicked() {
         app.cfg.beat = !app.cfg.beat;
@@ -841,6 +795,14 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn le_disque_garde_son_elan() {
+        let usual = TAU / 6.0;
+        let after = |mut w: f32, secs: f32| { for _ in 0..(secs * 60.0) as u32 { w = coast(w, usual, 1.0 / 60.0); } w };
+        assert!(after(12.0, 0.5) > 4.0, "il continue sur sa lancée");
+        assert!((after(12.0, 6.0) - usual).abs() < 0.05 && (after(-12.0, 6.0) - usual).abs() < 0.05, "puis revient à sa vitesse, dans son sens");
+        assert!((after(usual, 9.0) - usual).abs() < 1e-3);
     }
     #[test]
     fn le_ruban_glisse_du_bon_cote() {

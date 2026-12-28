@@ -1,16 +1,105 @@
+<div align="center">
+
 # Waves
 
-Client de bureau pour Spotify, écrit en Rust. App indépendante, ni créée ni approuvée par Spotify. Usage personnel.
+**Un lecteur de bureau pour Spotify, rapide et à ton goût, écrit en Rust pour Windows.**
 
-- **Compte** : connexion OAuth (PKCE) dans le navigateur, avec ton propre Client ID.
-- **Son** : joué par Spotify Soloist (léger, à installer) ou par l'app Spotify (rien à régler, plus lourde), au choix, ou envoyé vers un autre appareil.
-- **Assistant Soloist** : repère le fichier téléchargé, vérifie la signature de Spotify, l'installe ou le met à jour, et compte les 90 jours avant l'expiration.
-- **Glisser-déposer** : un titre vers une playlist, le bouton + ou le cœur.
-- **Ordre des playlists** : à la souris, gardé sur ce PC (Spotify ne permet pas aux apps de le modifier).
-- **Arrière-plan** : réduire la fenêtre la change en capsule, la fermer quitte Waves (un réglage permet de garder la musique, avec une icône près de l'horloge). Mini-lecteur en îlot, aussi avec Ctrl+M : une capsule noire au bord de l'écran, qui annonce chaque nouveau titre et s'ouvre en carte sous la souris. Il se glisse le long du haut ou du bas de l'écran.
-- **Plein écran** : F11, le bouton du lecteur ou un clic sur la pochette. Échap pour sortir.
-- **Thèmes** : 17 couleurs, police et formes. Importe un `.json` de Waves ou un `color.ini` de Spicetify (pas le CSS).
-- **Vidéos** : un lien ou un fichier devient une playlist (yt-dlp pour les liens, empreinte sonore envoyée à Shazam).
+App indépendante, ni créée ni approuvée par Spotify. Usage personnel, compte Premium obligatoire.
+
+![L'accueil de Waves](docs/accueil.jpg)
+
+</div>
+
+## En bref
+
+| | |
+|---|---|
+| 🎵 **Écouter** | Playlists, recherche, paroles, égaliseur, plein écran avec vinyle |
+| 🎨 **Personnaliser** | Thèmes, 17 fonds animés, 8 vinyles, 6 barres d'avancement, disposition libre |
+| 🏆 **Progresser** | Niveaux, prestiges, flamme, rangs et 25 succès |
+| 📊 **Se souvenir** | Bilan par semaine, mois et année, podiums, titres oubliés |
+| 🎮 **Jouer** | Manette, capsule discrète, une playlist par jeu, Discord |
+
+## Écouter
+
+- **Tout ton Spotify** : playlists, titres likés, albums, artistes, recherche, file d'attente, et une liste « Pour toi » refaite toutes les heures.
+- **Le lecteur au choix** : Spotify Soloist, très léger, ou l'app Spotify. La musique peut aussi sortir d'un autre appareil.
+- **Changement de titre immédiat** : les titres suivants et leurs pochettes sont prêts à l'avance.
+- **Égaliseur** à dix bandes, avec dix sons tout prêts. Il ne règle que ta musique, pas tes jeux.
+- **Paroles** en plein écran : la ligne chantée s'allume, un clic y va, et chaque ligne peut être traduite en six langues.
+- **Reprise** : Waves retrouve le dernier titre là où il s'était arrêté.
+- **Glisser-déposer** : un titre vers une playlist, le cœur ou le bouton +. L'ordre des titres et des playlists se change à la souris.
+- **Vidéos** : un lien ou un fichier, et Waves retrouve ses musiques pour en faire une playlist.
+- **Liens Spotify** collés dans la recherche, et les raccourcis clavier de Spotify.
+
+## Plein écran
+
+![Le plein écran, avec le vinyle et les paroles](docs/plein-ecran.jpg)
+
+- La pochette, un **vinyle** qui tourne et que tu peux attraper, les paroles et trois vagues aux couleurs de l'album.
+- Les vagues peuvent bouger **au rythme de la musique**.
+- **Écran de veille** : cette vue s'ouvre seule quand tu ne touches plus au PC.
+- F11 pour l'ouvrir, Échap pour sortir.
+
+## Personnaliser
+
+![Les fonds animés](docs/fonds.jpg)
+
+- **Thèmes** : une galerie, l'effet « Verre liquide », et un éditeur pour créer le tien. Import d'un `color.ini` de Spicetify ou des couleurs d'une image.
+- **17 fonds animés** qui réagissent souvent à la souris, ou les tiens : vidéo, GIF, image, ou fond composé.
+- **8 vinyles** : noir, transparent, marbré, éclaboussures, deux couleurs, néon, galaxie et doré.
+- **6 barres d'avancement** : vague, sillon, néon, barres de son, perles et bobines.
+- **Disposition** : chaque bloc se déplace, et six dispositions sont toutes prêtes.
+- **Paramètres** : une image de Waves où tu cliques sur ce que tu veux changer, et une recherche.
+
+![Les Paramètres, avec l'image à cliquer](docs/parametres.jpg)
+
+## Progresser
+
+![Le niveau, la flamme et les rangs](docs/niveaux.jpg)
+
+- **Niveaux** : l'écoute donne des points. Au niveau 50, tu passes **prestige**, six fois au maximum, puis les niveaux n'ont plus de limite.
+- **Flamme** : cinq minutes par jour la gardent allumée, et elle multiplie tes points.
+
+| Jours d'affilée | 1 | 3 | 7 | 14 | 30 | 50 |
+|---|---|---|---|---|---|---|
+| **Flamme** | jaune | orange | rouge | rose | bleue | violette |
+| **Points** | ×1 | ×1,1 | ×1,25 | ×1,5 | ×1,75 | ×2 |
+
+- **Rangs** de Bronze à Légende, et **25 succès**, dont cinq secrets.
+- **Récompenses** : des thèmes, des fonds et des vinyles à débloquer.
+
+## Bilan
+
+![La page des artistes et son podium](docs/bilan.jpg)
+
+- Ton temps, tes titres et tes artistes par semaine, mois, année ou depuis toujours.
+- Un **podium** or, argent et bronze, et des flèches qui montrent qui monte et qui descend.
+- **Les oubliés** : les titres que tu aimais et que tu ne lances plus, à garder en playlist.
+- Tout reste sur ton PC, et s'efface quand tu veux.
+
+## Avec tes jeux et ton PC
+
+- **Capsule** : réduit, Waves devient une petite capsule au bord de l'écran. Elle annonce les titres et s'ouvre sous la souris. Pendant un jeu, elle se glisse dans le bord.
+- **Manette** Xbox ou PlayStation : tes boutons pour la musique, sans quitter le jeu.
+- **Une playlist par jeu**, lancée à son ouverture.
+- **Discord** : ton statut dit « Écoute Waves », avec ton niveau si tu veux, et la musique baisse quand quelqu'un parle.
+- Démarrage avec Windows, touches multimédia, icône près de l'horloge.
+
+## Installer
+
+Au premier lancement, `WavesMusic.exe` se copie dans `%LOCALAPPDATA%\Programs\Waves` et crée ses raccourcis. Il se suffit à lui-même. Un assistant guide ensuite la connexion à Spotify et le choix du lecteur.
+
+Les mises à jour s'annoncent dans l'app, et un clic les installe. Elles viennent de ce dépôt privé, lu avec Git et la connexion déjà gardée par Windows.
+
+## Vie privée et règles de Spotify
+
+- La connexion se fait dans le navigateur (OAuth, PKCE), avec ton propre Client ID. Waves ne voit jamais ton mot de passe.
+- Le bilan, les niveaux et les réglages restent sur ton PC. Si tu allumes le statut Discord, tes amis y voient le titre en cours, et ton niveau si tu le laisses.
+- Les paroles viennent de LRCLIB, qui reçoit le titre, l'artiste, l'album et la durée. La traduction passe par Google Traduction, et la reconnaissance des vidéos par Shazam, qui reçoit une empreinte sonore.
+- **Spotify interdit aux apps** d'ajouter les paroles d'un autre service, d'analyser sa musique et de mesurer l'écoute. Les paroles et les vagues en rythme sont coupées au départ ; le bilan et le comptage de l'écoute sont allumés et peuvent être coupés. Usage personnel seulement.
+
+## Pour le code
 
 ```powershell
 cargo run --release              # lancer
@@ -18,23 +107,47 @@ cargo run --release -- --demo    # essayer sans compte
 cargo test                       # essais ; ajouter « -- --ignored » pour ceux qui utilisent Internet
 ```
 
-Au premier lancement, il se copie dans `%LOCALAPPDATA%\Programs\Waves` et crée ses raccourcis. Ouvrir une version plus récente remplace l'ancienne.
+- `--no-default-features` retire les paroles.
+- `.\publier.ps1 2.0.0` compile et publie une version, après avoir écrit son journal en tête de `CHANGELOG.md`.
+- `WAVES_DEPOT` change le dépôt des mises à jour.
+- Si Windows signale `LNK1104`, choisis un dossier de sortie au chemin court avec `CARGO_TARGET_DIR`.
+- Licence : GPL-3.0-or-later, imposée par `songrec-lib`, qui calcule l'empreinte sonore.
 
-Les mises à jour viennent d'un dépôt Git privé (`WAVES_DEPOT`), lu avec Git et sa connexion déjà gardée par Windows. `.\publier.ps1 1.1.0 "Ce qui change"` compile et publie une version.
-
-Les paroles de LRCLIB sont contraires aux règles de Spotify (Developer Policy, III.5) : usage personnel seulement. `--no-default-features` les retire.
-
-`WavesMusic.exe` se suffit à lui-même : le composant Visual C++ est intégré (`.cargo/config.toml`).
-
-Si Windows signale `LNK1104`, choisis un dossier de sortie au chemin court avec `CARGO_TARGET_DIR`.
-
-Licence : GPL-3.0-or-later (imposée par `songrec-lib`, qui calcule l'empreinte sonore).
+Les images de cette page viennent du mode démo : titres, artistes et chiffres y sont inventés.
 
 ## Update log
 
 <!-- journal -->
 
 <details open>
+<summary><b>2.0.0</b> · 28 décembre 2026 · Niveaux, vinyles, manette et nouveaux Paramètres</summary>
+
+### Ajouté
+- Des niveaux : chaque minute et chaque titre donnent des points. Au niveau 50, passe prestige, six fois au maximum, puis tes niveaux n'ont plus de limite
+- Une flamme qui grandit quand tu écoutes chaque jour, cinq minutes suffisent. Elle change de couleur et multiplie tes points, jusqu'à ×2 à 50 jours
+- 17 fonds animés pour n'importe quel thème, dans Thèmes, Fonds : deux sont libres, les autres se gagnent
+- Tes propres fonds : une vidéo, un GIF, une image, ou un fond composé par toi
+- Six thèmes à débloquer, un par rang : Forge, Mercure, Kintsugi, Aurore polaire, Prisme et Grand fond
+- Huit vinyles pour le plein écran, du noir au doré, à débloquer avec tes niveaux et tes prestiges
+- Le vinyle s'attrape à la souris et se fait tourner, sans toucher à la musique
+- Six barres d'avancement au choix : vague, sillon, néon, barres de son, perles et bobines
+- La manette, Xbox ou PlayStation, même pendant un jeu : dix actions, avec les boutons que tu choisis
+- Bilan : les pages « Tes titres » et « Tes artistes », avec un podium et des flèches qui comparent à la période d'avant
+- Bilan : « Les oubliés », les titres que tu écoutais souvent et que tu ne lances plus, à garder en playlist
+- Ton niveau à côté de l'artiste sur Discord, à couper dans Paramètres, Statut Discord
+- Le logo se dessine quand Waves s'ouvre, à couper dans Paramètres, Ouvrir et fermer
+
+### Modifié
+- Paramètres : clique sur une image de Waves pour ouvrir le bon réglage, ou cherche-le par son nom
+- Bilan : le haut de la page est en mosaïque, et le titre préféré se lance d'un clic
+- Bilan : les artistes sont classés par temps d'écoute, et un mois se lit par semaine
+- Le succès « Curieux » demande d'ouvrir tous les réglages. Si tu l'as déjà, tu le gardes
+
+### Retiré
+- Les paroles de l'original sur les remix, slowed, reverb et sped up, et le chrono qui servait à les caler
+
+</details>
+<details>
 <summary><b>1.15.0</b> · 27 décembre 2026 · Paroles des versions slowed</summary>
 
 ### Ajouté

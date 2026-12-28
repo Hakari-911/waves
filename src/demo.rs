@@ -124,12 +124,7 @@ pub fn lyrics(t: &Track) -> crate::lyrics::Found {
         _ => {
             let step = 4600;
             let lrc: String = (0..t.duration_ms / step - 2).map(|i| { let at = 9000 + i * step; format!("[{:02}:{:02}.{:02}]{}\n", at / 60_000, at / 1000 % 60, at % 1000 / 10, LINES[i as usize % LINES.len()]) }).collect();
-            // Quelques-uns ont les paroles d'un original plus rapide, d'autres celles d'un remix à caler.
-            match hash(&t.name) % 7 {
-                3 => Found::Other { lines: parse(&lrc), secs: t.duration_ms as f64 / 1250.0, auto: true },
-                4 => Found::Other { lines: parse(&lrc), secs: 200.0, auto: false },
-                _ => Found::Synced(parse(&lrc)),
-            }
+            Found::Synced(parse(&lrc))
         }
     }
 }

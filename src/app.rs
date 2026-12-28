@@ -35,6 +35,12 @@ pub enum View {
     Queue,
     Video,
     Recap,
+    /// Tous les artistes du bilan, par temps d'écoute.
+    RecapArtists,
+    /// Tous les titres du bilan, par écoutes.
+    RecapSongs,
+    /// Ceux qu'on écoutait beaucoup, et plus maintenant.
+    RecapLost,
     Themes,
     Settings,
 }
@@ -122,6 +128,10 @@ pub enum Action {
     /// Un succès est peut-être gagné.
     Feat(&'static str),
     FeatsReset,
+    /// Passe au prestige suivant.
+    Prestige,
+    /// Choisit un fichier comme fond animé.
+    BackAdd,
     /// Montre l'écran de veille tout de suite.
     Veille,
     Quit,
@@ -368,20 +378,33 @@ impl ThemeEditor {
 /// Pages des Paramètres.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum SetPage {
-    Sound,
+    Theme,
+    Progress,
+    Library,
+    Layout,
+    TopBar,
     Window,
-    Capsule,
-    Full,
+    CapShow,
+    CapLook,
+    CapSize,
+    CapDo,
+    Vinyl,
+    Lyrics,
+    Sea,
+    Veille,
+    Sound,
+    Eq,
+    Resume,
+    Duck,
     Games,
+    Pad,
     Discord,
     Video,
-    Account,
     Feats,
+    Account,
+    Keys,
     Log,
     About,
-    /// Ajoutée plus tard : son rang ici sert au succès « Curieux », il ne doit pas décaler les autres.
-    Layout,
-    Eq,
 }
 struct Toast {
     text: String,
@@ -444,6 +467,10 @@ enum Msg {
     Changed(String),
     Toast(String),
     Problem(String),
+    /// Une combinaison de la manette.
+    Pad(crate::pad::Do),
+    /// Un fond vient d'être copié : son nom.
+    Back(Result<String, String>),
     LoggedOut,
     Media(souvlaki::MediaControlEvent),
     Tray(Click),
@@ -469,6 +496,12 @@ enum Msg {
     EtatApp(AppState),
     #[cfg(feature = "capture")]
     Rangs,
+    #[cfg(feature = "capture")]
+    Ouverture,
+    #[cfg(feature = "capture")]
+    Galerie,
+    #[cfg(feature = "capture")]
+    Fonds(u32),
     #[cfg(feature = "capture")]
     Lien(String),
     #[cfg(feature = "capture")]
@@ -563,6 +596,14 @@ pub struct App {
     kept: Instant,
     duck: Option<crate::duck::Duck>,
     pub eq: Option<crate::eq::Eq>,
+    pub pad: Option<crate::pad::Pad>,
+    /// Dernière fois que la page Manette était à l'écran : elle écoute, les actions attendent.
+    pub pad_page: Option<Instant>,
+    pub pick: ui::pads::Pick,
+    pub opening: ui::opening::Opening,
+    pub crown: Option<ui::crown::Crown>,
+    pub live: Option<crate::live::Live>,
+    pub posters: ui::backs::Posters,
     /// Démarré sans réseau : on réessaiera.
     retry: Option<Instant>,
     born: Instant,
@@ -621,8 +662,6 @@ pub struct App {
     next_game: Instant,
     /// Créées à la première demande : sans elles, rien n'est envoyé.
     pub lyrics: Option<crate::lyrics::Store>,
-    /// Repères posés par l'utilisateur, titre par titre.
-    pub fits: crate::lyrics::Fits,
     pub translated: Option<crate::translate::Store>,
     /// Graves, médiums et aigus de la musique, tant que `pulse` écoute.
     pub levels: Arc<crate::pulse::Levels>,
@@ -787,6 +826,13 @@ impl App {
             kept: Instant::now(),
             duck: None,
             eq: None,
+            pad: None,
+            pad_page: None,
+            pick: Default::default(),
+            opening: Default::default(),
+            crown: None,
+            live: None,
+            posters: Default::default(),
             retry: None,
             born: Instant::now(),
             cfg,
@@ -867,11 +913,10 @@ impl App {
             feats: crate::feats::Feats::load(),
             fete: None,
             next_feats: Instant::now() + Duration::from_secs(3),
-            set_page: SetPage::Sound,
+            set_page: SetPage::Theme,
             watch: Default::default(),
             next_game: Instant::now(),
             lyrics: None,
-            fits: if demo { Default::default() } else { crate::lyrics::Fits::load() },
             translated: None,
             levels: Default::default(),
             pulse: None,
@@ -891,6 +936,11 @@ impl App {
             #[cfg(feature = "capture")]
             capture: Default::default(),
         };
+        app.feats.adopt(&app.stats.days(crate::feats::DAILY));
+        app.th = app.dress(app.th.clone());
+        app.theme_from = app.th.clone();
+        app.theme_to = app.th.clone();
+        app.th.apply(ctx);
         let mail = app.mail.clone();
         app.tray = Tray::new(move |c| mail.send(Msg::Tray(c)));
         #[cfg(feature = "capture")]
@@ -923,7 +973,11 @@ impl App {
                     w if w.starts_with("gagne ") => mail.send(Msg::Essai(Action::Feat(crate::feats::ALL[w[6..].parse().unwrap_or(0)].id))),
                     "rangs" => mail.send(Msg::Rangs),
                     w if w.starts_with("lien ") => mail.send(Msg::Lien(w[5..].into())),
-                    w if w.starts_with("page ") => mail.send(Msg::Essai(Action::Settings(ui::setup::PAGES[w[5..].parse().unwrap_or(0)].0))),
+                    w if w.starts_with("page ") => mail.send(Msg::Essai(Action::Settings(ui::settings::ZONES[w[5..].parse().unwrap_or(0) % ui::settings::ZONES.len()].page))),
+                    "ouverture" => mail.send(Msg::Ouverture),
+                    "prestige" => mail.send(Msg::Essai(Action::Prestige)),
+                    w if w.starts_with("fonds ") => mail.send(Msg::Fonds(w[6..].parse().unwrap_or(0))),
+                    "galerie" => mail.send(Msg::Galerie),
                     "accueil" => mail.send(Msg::Essai(Action::Go(View::Home))),
                     "bilan" => mail.send(Msg::Essai(Action::Go(View::Recap))),
                     "themes" => mail.send(Msg::Essai(Action::Go(View::Themes))),
@@ -979,6 +1033,7 @@ impl App {
                 app.auto_play = (app.cfg.auto_play && !std::env::args().any(|a| a == "--capsule")).then(Instant::now);
             }
         }
+        app.opening.wanted = app.cfg.opening && !std::env::args().any(|a| a == "--capsule") && std::env::var_os("WAVES_CAPTURE").is_none();
         if std::env::args().any(|a| a == "--capsule") {
             // Sans compte ou sans icône près de l'horloge, la capsule ne servirait à rien.
             app.hidden = matches!(app.session, Session::In) && app.tray.is_some();
@@ -1070,6 +1125,11 @@ impl App {
         self.playlists = crate::demo::playlists();
         self.albums = crate::demo::albums(1);
         self.stats = crate::stats::Stats::invented();
+        #[cfg(feature = "capture")]
+        let days = std::env::var("WAVES_FLAMME").ok().and_then(|n| n.parse().ok()).unwrap_or(12);
+        #[cfg(not(feature = "capture"))]
+        let days = 12;
+        self.feats.pretend_flame(days);
         self.home = HomeData { recent: crate::demo::tracks(1, 24), top: crate::demo::tracks(4, 20), artists: crate::demo::artists() };
         let mut list = crate::demo::tracks(0, 12);
         let t = list.remove(2);
@@ -1529,6 +1589,64 @@ impl App {
     fn on_stage(&self) -> bool {
         self.veille.on() || (self.scene.open && !self.hidden && !self.minimized)
     }
+    /// Prépare le fond de cette image : réglages, et vidéo de l'utilisateur s'il en a choisi une.
+    fn mind_back(&mut self, ctx: &egui::Context) {
+        let mut image = None;
+        if let ui::backs::Pick::File(name) = &self.cfg.back.pick {
+            if self.live.as_ref().is_none_or(|l| l.name != *name) {
+                self.live = Some(crate::live::Live::open(name));
+            }
+            // Fenêtre rangée : le décodeur attend, il ne tourne pas pour personne.
+            if let Some(l) = self.live.as_mut().filter(|_| !(self.hidden || self.minimized) || self.veille.on()) {
+                image = l.frame(ctx).map(|(id, size)| (id, size, l.fixed()));
+            }
+            if let Some(e) = self.live.as_mut().and_then(|l| l.error.take()) {
+                self.toast(e, true);
+                self.pick_back(ui::backs::Pick::Theme, ctx);
+            }
+        } else {
+            self.live = None;
+        }
+        let b = &self.cfg.back;
+        ui::decor::Look { veil: f32::from(b.veil) / 100.0, speed: f32::from(b.speed) / 100.0, full: b.full, mix: b.mix.clone(), image }.put(ctx);
+    }
+    /// Écoute la manette si des boutons sont réglés, ou pendant qu'on les règle.
+    fn mind_pad(&mut self) {
+        let page = self.pad_page.is_some_and(|t| t.elapsed() < Duration::from_millis(1500));
+        if !page {
+            self.pick.now = None;
+        }
+        let want = page || self.cfg.pad.on && !self.cfg.pad.binds.is_empty() && matches!(self.session, Session::In);
+        if !want {
+            self.pad = None;
+            return;
+        }
+        let mail = self.mail.clone();
+        let p = self.pad.get_or_insert_with(|| crate::pad::Pad::start(move |d| mail.send(Msg::Pad(d))));
+        p.set(if self.cfg.pad.on { &self.cfg.pad.binds } else { &[] });
+        p.live.quiet.store(self.pick.now.is_some(), Ordering::Relaxed);
+    }
+    fn on_pad(&mut self, d: crate::pad::Do) {
+        use crate::pad::Do;
+        let step = |v: i32| Action::Volume(v.clamp(0, 100) as u8, true);
+        let now = i32::from(self.now.volume);
+        let a = match d {
+            Do::Toggle => Action::Toggle,
+            Do::Next => Action::Next,
+            Do::Previous => Action::Previous,
+            Do::Louder => step(now + 5),
+            Do::Quieter => step(now - 5),
+            Do::Mute => Action::Mute,
+            Do::Shuffle => Action::Shuffle,
+            Do::Capsule => if self.mini { Action::MiniClose } else { Action::Mini },
+            Do::Full => Action::Full(!self.scene.open),
+            Do::Like => match self.now.track.clone() { Some(t) => Action::Like(t, self.now.saved != Some(true)), None => return },
+        };
+        if matches!(d, Do::Louder | Do::Quieter) {
+            self.volume_seen = Some(Instant::now());
+        }
+        self.acts.push(a);
+    }
     /// Tient l'égaliseur en marche tant que la musique sort de ce PC.
     pub fn mind_eq(&mut self) {
         #[cfg(feature = "capture")]
@@ -1554,8 +1672,7 @@ impl App {
         }
     }
     /// Demande une fois les préférés de Spotify pour la période choisie dans le bilan.
-    pub fn seek_tops(&mut self) {
-        let i = self.recap.far;
+    pub fn seek_tops(&mut self, i: usize) {
         if std::mem::replace(&mut self.recap.asked[i], true) {
             return;
         }
@@ -1598,7 +1715,7 @@ impl App {
             let ctx = self.mail.ctx.clone();
             self.discord = Some(Discord::start(&id, move || ctx.request_repaint()));
         }
-        let card = self.now.track.as_ref().filter(|t| self.now.playing && !t.name.is_empty()).map(|t| crate::discord::Card::new(t, self.now.position()));
+        let card = self.now.track.as_ref().filter(|t| self.now.playing && !t.name.is_empty()).map(|t| crate::discord::Card::new(t, self.now.position()).with(self.cfg.discord_level.then(|| ui::feats::level_name(&self.feats))));
         if let Some(d) = &mut self.discord {
             d.show(card);
         }
@@ -2065,6 +2182,16 @@ impl App {
                 self.fete = None;
                 self.toast("Tes succès sont effacés.", false);
             }
+            Action::Prestige => if let Some(p) = self.feats.go_prestige() {
+                self.feats.save();
+                self.crown = Some(ui::crown::Crown { prestige: p, since: Instant::now() });
+            },
+            Action::BackAdd => {
+                if let Some(p) = rfd::FileDialog::new().set_title("Choisis ton fond animé").add_filter("Vidéo, GIF ou image", &crate::live::kinds()).pick_file() {
+                    self.toast("Je vérifie et je copie ce fond…", false);
+                    self.task(move |_, m| m.send(Msg::Back(crate::live::add(&p))));
+                }
+            }
             Action::GamePick => {
                 if let Some(p) = rfd::FileDialog::new().set_title("Choisis le programme du jeu").add_filter("Programme", &["exe"]).pick_file() {
                     let exe = crate::games::file(&p);
@@ -2419,7 +2546,10 @@ impl App {
                 self.install_ytdlp();
             }
             Action::SaveConfig => self.cfg.save(),
-            Action::SetTheme(t) => self.set_theme(t, ctx),
+            Action::SetTheme(t) => match theme::reward(&t.name).filter(|r| self.feats.best_rank().is_none_or(|b| b < *r)) {
+                Some(r) => self.toast(format!("« {} » se débloque au rang {}.", t.name, crate::feats::RANKS[r]), false),
+                None => self.set_theme(t, ctx),
+            },
             // Une transformation à la fois.
             Action::Mini | Action::ShowWindow if self.morph.is_some() || self.waiting_shot.is_some() => {}
             Action::Mini if self.mini => self.act(Action::MiniClose, ctx),
@@ -2722,6 +2852,9 @@ impl App {
         self.recap = Default::default();
         self.stats.save();
         self.stats = crate::stats::Stats::load();
+        self.feats.save();
+        self.feats = crate::feats::Feats::load();
+        self.feats.adopt(&self.stats.days(crate::feats::DAILY));
         self.close_choice();
         self.guide = None;
         (self.app_state, self.app_device) = (AppState::Closed, None);
@@ -2736,7 +2869,7 @@ impl App {
         let renamed = self.cfg.theme != t.name;
         self.cfg.theme = t.name.clone();
         self.theme_from = self.th.clone();
-        self.theme_to = t.clone();
+        self.theme_to = self.dress(t.clone());
         self.theme_since = Some(Instant::now());
         self.editor.draft = t;
         if renamed {
@@ -3177,12 +3310,26 @@ impl App {
             #[cfg(feature = "capture")]
             Msg::Rangs => self.feats.pretend(29.9995, 420),
             #[cfg(feature = "capture")]
+            Msg::Ouverture => self.opening.wanted = true,
+            #[cfg(feature = "capture")]
+            Msg::Fonds(p) => { self.feats.pretend_prestige(p); self.editor.tab = 3; self.acts.push(Action::Go(View::Themes)); }
+            #[cfg(feature = "capture")]
+            Msg::Galerie => { self.editor.tab = 2; self.acts.push(Action::Go(View::Themes)); }
+            #[cfg(feature = "capture")]
             Msg::Lien(t) => {
                 self.search.text = t;
                 self.search_changed();
             }
             #[cfg(feature = "capture")]
             Msg::Dit(t) => self.on_track(t),
+            Msg::Pad(d) => self.on_pad(d),
+            Msg::Back(Err(e)) => self.toast(e, true),
+            Msg::Back(Ok(n)) => {
+                self.posters = Default::default();
+                let ctx = self.mail.ctx.clone();
+                self.pick_back(ui::backs::Pick::File(n), &ctx);
+                self.toast("Ton fond est en place.", false);
+            }
             Msg::Toast(t) => self.toast(t, false),
             Msg::Problem(t) => self.toast(t, true),
             Msg::Media(e) => {
@@ -3359,6 +3506,7 @@ impl App {
         self.mind_voices();
         self.mind_beat();
         self.mind_eq();
+        self.mind_pad();
         self.watch_games(ctx);
         ui::veille::watch(self);
         self.mind_feats();
@@ -3671,8 +3819,11 @@ impl App {
                 View::Queue => ui::pages::queue(self, ui),
                 View::Video => ui::video::show(self, ui),
                 View::Recap => ui::recap::show(self, ui),
+                View::RecapArtists => ui::recap::artists(self, ui),
+                View::RecapSongs => ui::recap::songs(self, ui),
+                View::RecapLost => ui::recap::lost(self, ui),
                 View::Themes => ui::themes::show(self, ui),
-                View::Settings => ui::setup::settings(self, ui),
+                View::Settings => ui::settings::show(self, ui),
                 v => ui::pages::collection(self, ui, v),
             }
         });
@@ -3961,6 +4112,7 @@ impl eframe::App for App {
         self.images.update(&ctx);
         self.animate_theme(&ctx);
         fx::set_speed(&ctx, self.th.animation);
+        self.mind_back(&ctx);
         self.preload();
         self.notice_way(&ctx);
         if self.hide_first > 0 {
@@ -4013,6 +4165,8 @@ impl eframe::App for App {
             ui::scene::show(self, root);
         }
         self.overlays(&ctx);
+        ui::crown::show(self, &ctx);
+        ui::opening::show(self, &ctx);
         for a in std::mem::take(&mut self.acts) {
             self.act(a, &ctx);
         }
@@ -4070,7 +4224,7 @@ mod capture {
     }
     /// Thème des captures : celui de départ, ou `WAVES_THEME`.
     fn usual() -> Theme {
-        std::env::var("WAVES_THEME").ok().and_then(|n| theme::presets().into_iter().find(|t| t.name == n)).unwrap_or_default()
+        std::env::var("WAVES_THEME").ok().and_then(|n| theme::load_all().into_iter().find(|t| t.name == n)).unwrap_or_default()
     }
     impl App {
         /// Écrit l'état toutes les demi-secondes, pour les essais de la fenêtre cachée.
@@ -4103,6 +4257,7 @@ mod capture {
                     match l[3] {
                         "roule" => raw.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, l[4].parse().unwrap_or(0.0)), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE, source: egui::MouseWheelSource::Wheel }),
                         "va" => {}
+                        "ecrit" => raw.events.push(egui::Event::Text(l[4..].join(" "))),
                         k => raw.events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: k == "prend", modifiers: Modifiers::NONE }),
                     }
                 }

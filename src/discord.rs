@@ -29,15 +29,20 @@ pub struct Card {
     track: Track,
     /// Début du titre, en secondes depuis 1970.
     start: i64,
+    /// Niveau et prestige, après le nom de l'artiste.
+    badge: Option<String>,
 }
 impl Card {
     pub fn new(track: &Track, position_ms: u64) -> Self {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
-        Self { track: track.clone(), start: (now - position_ms as i64) / 1000 }
+        Self { track: track.clone(), start: (now - position_ms as i64) / 1000, badge: None }
+    }
+    pub fn with(self, badge: Option<String>) -> Self {
+        Self { badge, ..self }
     }
     /// Un petit écart de position ne vaut pas un nouvel envoi.
     pub fn same(&self, o: &Self) -> bool {
-        self.track == o.track && (self.start - o.start).abs() <= 2
+        self.track == o.track && self.badge == o.badge && (self.start - o.start).abs() <= 2
     }
     fn json(&self) -> Value {
         let t = &self.track;
@@ -49,9 +54,14 @@ impl Card {
             }
             s
         };
+        let state = match &self.badge {
+            // Une longue liste d'artistes laisse sa place au niveau.
+            Some(b) => { let who: String = t.artist_line().chars().take(118 - b.chars().count().min(60)).collect(); format!("{} · {b}", who.trim()) }
+            None => t.artist_line(),
+        };
         let mut a = json!({
             "name": "Waves", "type": 2, "status_display_type": 0, "instance": false,
-            "details": text(&t.name), "state": text(&t.artist_line()),
+            "details": text(&t.name), "state": text(&state),
             "timestamps": {"start": self.start, "end": self.start + (t.duration_ms / 1000) as i64},
         });
         if let Some(c) = t.cover.large.as_deref().filter(|c| c.starts_with("https://") && c.len() <= 256) {
@@ -276,6 +286,12 @@ mod tests {
         assert_eq!(j["timestamps"]["end"].as_i64().unwrap() - j["timestamps"]["start"].as_i64().unwrap(), 200);
         assert!(Card::new(&track(&"long ".repeat(60)), 0).json()["details"].as_str().unwrap().chars().count() <= 128);
         assert!(c.same(&Card { start: c.start + 2, ..c.clone() }) && !c.same(&Card { start: c.start + 9, ..c.clone() }));
+        let l = c.clone().with(Some("Niveau 12 · Prestige 1".into()));
+        assert!(l.json()["state"] == "Les Marées · Niveau 12 · Prestige 1" && !l.same(&c), "un niveau de plus se voit tout de suite");
+        let mut crowd = track("y");
+        crowd.artists[0].name = "nom ".repeat(60);
+        let s = Card::new(&crowd, 0).with(l.badge).json()["state"].as_str().unwrap().to_owned();
+        assert!(s.ends_with("· Niveau 12 · Prestige 1") && s.chars().count() <= 128, "{s}");
         let mut local = track("x");
         local.uri = "spotify:local:x".into();
         assert!(Card::new(&local, 0).json().get("buttons").is_none(), "un fichier local n'a pas de page");

@@ -93,6 +93,7 @@ pub fn backdrop(ui: &Ui, th: &Theme, rect: Rect) {
         }
     }
     ui.painter().add(m);
+    super::decor::behind(ui, th, rect, false);
 }
 /// Le même fond en miniature, aux coins arrondis, pour la galerie des thèmes.
 pub fn sample(p: &Painter, th: &Theme, rect: Rect, rad: f32) {

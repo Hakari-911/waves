@@ -114,7 +114,7 @@ fn step(ui: &mut Ui, th: &Theme, n: &str, title: &str, text: &str) {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
         ui.painter().circle_filled(r.center(), 13.0, th.selected.0);
         ui.painter().text(r.center(), Align2::CENTER_CENTER, n, FontId::new(13.5, semi()), th.text.0);
-        ui.label(egui::RichText::new(title).font(FontId::new(15.0, semi())));
+        ui.add(egui::Label::new(egui::RichText::new(title).font(FontId::new(15.0, semi()))).wrap());
     });
     ui.add(egui::Label::new(egui::RichText::new(text).size(13.0).color(th.text_dim.0)).wrap());
 }
@@ -191,99 +191,37 @@ pub fn player_notice(ui: &mut Ui, cx: &mut Cx, st: &SoloState, choice: Option<(P
     });
 }
 
-/// Les pages, dans l'ordre de la colonne.
-pub const PAGES: [(SetPage, &str, &str, &str); 13] = [
-    (SetPage::Sound, icon::SPEAKER_HIGH, "Son", "Ce qui joue la musique sur ce PC."),
-    (SetPage::Eq, icon::EQUALIZER, "Égaliseur", "Plus de basses, plus d'aigus, ou le son que tu veux."),
-    (SetPage::Window, icon::APP_WINDOW, "Fenêtre", "Démarrer, réduire, fermer, et taille de l'interface."),
-    (SetPage::Layout, icon::LAYOUT, "Disposition", "La place de chaque bloc, et l'ordre de ce qu'ils contiennent."),
-    (SetPage::Capsule, icon::PILL, "Capsule", "Sa couleur, sa taille et ce qu'elle montre."),
-    (SetPage::Full, icon::CORNERS_OUT, "Plein écran", "Vinyle, vagues, paroles et écran de veille."),
-    (SetPage::Games, icon::GAME_CONTROLLER, "Jeux", "Une playlist par jeu, et la capsule pendant une partie."),
-    (SetPage::Discord, icon::DISCORD_LOGO, "Discord", "Les voix, et ce que tes amis voient."),
-    (SetPage::Video, icon::FILM_STRIP, "Vidéos", "Retrouver la musique d'une vidéo."),
-    (SetPage::Account, icon::USER_CIRCLE, "Compte", "Ta connexion à Spotify."),
-    (SetPage::Feats, icon::TROPHY, "Succès", "Tes rangs, et ce qu'il reste à découvrir."),
-    (SetPage::Log, icon::CLOCK_COUNTER_CLOCKWISE, "Update log", "Ce qui a changé à chaque version."),
-    (SetPage::About, icon::INFO, "Version et aide", "Mises à jour et raccourcis."),
-];
-
-pub fn settings(app: &mut App, ui: &mut Ui) {
-    let th = app.th.clone();
-    let all = ui.available_rect_before_wrap();
-    ui.painter().text(all.left_top(), Align2::LEFT_TOP, "Paramètres", FontId::new(26.0, semi()), th.text.0);
-    // Dans une petite fenêtre, la colonne ne garde que les icônes.
-    let wide = all.width() > 640.0;
-    // Les lignes se serrent un peu si la fenêtre est basse.
-    let step = ((all.height() - 50.0) / PAGES.len() as f32).clamp(28.0, 42.0);
-    let nav = Rect::from_min_size(all.min + vec2(0.0, 48.0), vec2(if wide { 196.0 } else { 44.0 }, PAGES.len() as f32 * step));
-    let (left, id) = (ui.ctx().clone(), ui.scope_id().with("colonne"));
-    let now = PAGES.iter().position(|p| p.0 == app.set_page).unwrap_or(0);
-    // La pastille glisse d'une page à l'autre.
-    let y = fx::glide(&left, id, now as f32 * step, 20.0);
-    let pill = Rect::from_min_size(nav.min + vec2(0.0, y + 2.0), vec2(nav.width(), step - 4.0));
-    ui.painter().rect_filled(pill, th.rad(), th.selected.0);
-    ui.painter().rect_filled(Rect::from_center_size(pos2(pill.left() + 3.0, pill.center().y), vec2(3.0, 18.0)), 2, th.primary.0);
-    for (i, (page, ic, name, _)) in PAGES.into_iter().enumerate() {
-        let row = Rect::from_min_size(nav.min + vec2(0.0, i as f32 * step + 2.0), vec2(nav.width(), step - 4.0));
-        let r = ui.interact(row, id.with(i), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-        let (h, on) = (hover_t(ui, &r), ui.ctx().animate_bool(r.id.with("ici"), i == now));
-        ui.painter().rect_filled(row, th.rad(), th.hover.0.gamma_multiply(h * (1.0 - on) * 0.7));
-        let c = mix(th.text_dim.0, th.text.0, on.max(h));
-        let x = if wide { row.left() + 24.0 } else { row.center().x };
-        ui.painter().text(pos2(x, row.center().y), Align2::CENTER_CENTER, ic, FontId::proportional(18.0), mix(c, th.primary.0, on));
-        if wide {
-            ui.painter().text(pos2(row.left() + 44.0, row.center().y), Align2::LEFT_CENTER, name, FontId::new(14.0, semi()), c);
-        }
-        // Un point signale une nouvelle version.
-        if page == SetPage::About && matches!(app.update, crate::update::State::Ready(_)) {
-            ui.painter().circle_filled(pos2(row.right() - 12.0, row.center().y), 4.0, th.primary.0);
-        }
-        focus_ring(ui, &r, row, th.rad(), &th);
-        label_for(&r, name);
-        let r = if wide { r } else { r.on_hover_text(name) };
-        if r.clicked() && app.set_page != page {
-            app.set_page = page;
-            fx::start(ui.ctx(), fx::key("page-reglages"), u32::from(i > now));
-        }
+/// Les réglages d'un endroit de l'image. Les plus grandes pages ont leur propre fichier.
+pub fn page(app: &mut App, ui: &mut Ui, th: &Theme, p: SetPage) {
+    match p {
+        SetPage::Theme => looks(app, ui, th),
+        SetPage::Library => library(app, ui, th),
+        SetPage::TopBar => top_bar(app, ui, th),
+        SetPage::Window => window(app, ui, th),
+        SetPage::CapShow | SetPage::CapLook | SetPage::CapSize | SetPage::CapDo => capsule(app, ui, th, p),
+        SetPage::Vinyl => vinyl(app, ui, th),
+        SetPage::Lyrics => lyrics(app, ui, th),
+        SetPage::Sea => sea(app, ui, th),
+        SetPage::Veille => veille(app, ui, th),
+        SetPage::Sound => sound(app, ui, th),
+        SetPage::Resume => resume(app, ui, th),
+        SetPage::Duck => duck(app, ui, th),
+        SetPage::Games => games(app, ui, th),
+        SetPage::Discord => discord(app, ui, th),
+        SetPage::Video => videos(app, ui, th),
+        SetPage::Account => account(app, ui, th),
+        SetPage::Keys => keys(ui, th),
+        SetPage::Log => log(app, ui, th),
+        SetPage::About => version(app, ui, th),
+        SetPage::Progress | SetPage::Layout | SetPage::Eq | SetPage::Pad | SetPage::Feats => {}
     }
-
-    // La page entre du côté où l'on va dans la colonne.
-    let (k, down) = fx::progress(ui.ctx(), fx::key("page-reglages"), 0.28).map_or((1.0, 1), |(k, d)| (fx::out(k), d));
-    let area = Rect::from_min_max(pos2(nav.right() + if wide { 28.0 } else { 18.0 }, all.top() + if wide { 4.0 } else { 48.0 }), all.max);
-    let shift = vec2(0.0, if down == 1 { 14.0 } else { -14.0 } * (1.0 - k));
-    app.feats.page(app.set_page as usize, PAGES.len());
-    let (_, _, name, about) = PAGES[now];
-    let page = app.set_page;
-    let mut u = ui.new_child(egui::UiBuilder::new().id_salt(("reglages", now)).max_rect(area.translate(shift)));
-    u.set_opacity(k);
-    egui::ScrollArea::vertical().id_salt("page").auto_shrink(false).show(&mut u, |ui| {
-        ui.set_max_width((ui.available_width() - 8.0).min(720.0));
-        ui.label(egui::RichText::new(name).font(FontId::new(21.0, semi())));
-        dim(ui, &th, about);
-        ui.add_space(10.0);
-        match page {
-            SetPage::Sound => sound(app, ui, &th),
-            SetPage::Eq => super::eq::page(app, ui, &th),
-            SetPage::Window => window(app, ui, &th),
-            SetPage::Layout => super::arrange::page(app, ui, &th),
-            SetPage::Capsule => capsule(app, ui, &th),
-            SetPage::Full => full(app, ui, &th),
-            SetPage::Games => games(app, ui, &th),
-            SetPage::Discord => talk(app, ui, &th),
-            SetPage::Video => videos(app, ui, &th),
-            SetPage::Account => account(app, ui, &th),
-            SetPage::Feats => super::feats::page(app, ui, &th),
-            SetPage::Log => log(app, ui, &th),
-            SetPage::About => {
-                version(app, ui, &th);
-                section(ui, "Raccourcis");
-                keys(ui, &th);
-            }
-        }
-        ui.add_space(24.0);
-    });
-    ui.allocate_rect(all, Sense::hover());
+}
+/// Un curseur avec son nom au-dessus, aussi large que la page le permet.
+fn slider(ui: &mut Ui, th: &Theme, name: &str, v: &mut f64, range: std::ops::RangeInclusive<f64>, step: f64, unit: &'static str) -> Response {
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(name).color(th.text.0));
+    ui.spacing_mut().slider_width = (ui.available_width() - 84.0).clamp(120.0, 340.0);
+    ui.add(egui::Slider::new(v, range).step_by(step).custom_formatter(move |v, _| format!("{v:.0}{unit}")))
 }
 /// Une case par version : un clic l'ouvre ou la referme.
 fn log(app: &mut App, ui: &mut Ui, th: &Theme) {
@@ -360,164 +298,194 @@ fn log(app: &mut App, ui: &mut Ui, th: &Theme) {
     }
 }
 fn sound(app: &mut App, ui: &mut Ui, th: &Theme) {
-    if toggle(ui, th, &mut app.cfg.auto_play, "Relancer la musique toute seule quand j'ouvre Waves") {
-        app.acts.push(Action::SaveConfig);
-    }
-    dim(ui, th, "Sinon, le dernier titre attend en pause, là où il s'est arrêté. Jamais au démarrage de Windows, ni si la musique joue déjà ailleurs.");
-    ui.add_space(8.0);
-    ui.horizontal(|ui| {
-        ui.label(match app.cfg.player { Some(Player::App) => "La musique est jouée par l'app Spotify.", Some(Player::Soloist) => "La musique est jouée par Soloist, le petit lecteur de Spotify.", None => "Choisis ce qui joue la musique sur ce PC." });
-        if button(ui, th, icon::ARROWS_LEFT_RIGHT, "Comparer et choisir", if app.cfg.player.is_none() { Kind::Main } else { Kind::Quiet }).clicked() {
-            app.acts.push(Action::Choice(true));
-        }
-    });
+    ui.label(match app.cfg.player { Some(Player::App) => "La musique est jouée par l'app Spotify.", Some(Player::Soloist) => "La musique est jouée par Soloist, le petit lecteur de Spotify.", None => "Choisis ce qui joue la musique sur ce PC." });
     ui.add_space(4.0);
+    if button(ui, th, icon::ARROWS_LEFT_RIGHT, "Comparer et choisir", if app.cfg.player.is_none() { Kind::Main } else { Kind::Quiet }).clicked() {
+        app.acts.push(Action::Choice(true));
+    }
+    ui.add_space(8.0);
     match app.cfg.player {
         Some(Player::App) => spotify_app(app, ui, th),
         Some(Player::Soloist) => player(app, ui, th),
         None => {}
     }
 }
-fn window(app: &mut App, ui: &mut Ui, th: &Theme) {
-    if crate::install::settled() {
-        let mut on = app.cfg.startup.unwrap_or(false);
-        if toggle(ui, th, &mut on, if app.cfg.capsule_on { "Démarrer avec Windows, en capsule" } else { "Démarrer avec Windows, rangé près de l'horloge" }) {
-            app.acts.push(Action::Startup(on));
+fn resume(app: &mut App, ui: &mut Ui, th: &Theme) {
+    if toggle(ui, th, &mut app.cfg.auto_play, "Relancer la musique toute seule") {
+        app.acts.push(Action::SaveConfig);
+    }
+    dim(ui, th, "Sinon, le dernier titre attend en pause, là où il s'est arrêté. Rien ne se lance au démarrage de Windows, ni si ta musique joue déjà ailleurs.");
+}
+fn duck(app: &mut App, ui: &mut Ui, th: &Theme) {
+    if toggle(ui, th, &mut app.cfg.duck, "Baisser la musique quand on parle sur Discord") {
+        app.acts.push(Action::SaveConfig);
+    }
+    if app.cfg.duck {
+        ui.add_space(4.0);
+        ui.label("Volume gardé");
+        if segmented(ui, th, &mut app.cfg.duck_to, &[(60, "60 %"), (35, "35 %"), (15, "15 %")]) {
+            app.acts.push(Action::SaveConfig);
         }
     }
-    if app.cfg.capsule_on && toggle(ui, th, &mut app.cfg.mini_auto, "Passer en capsule quand je réduis Waves") {
+    ui.add_space(4.0);
+    dim(ui, th, "Waves lit seulement le niveau sonore de Discord, il n'écoute aucune voix.");
+}
+/// Le thème et le fond ont leur propre page : ici, de quoi y aller tout droit.
+fn looks(app: &mut App, ui: &mut Ui, th: &Theme) {
+    let mut to = None;
+    for (tab, ic, name, about) in [
+        (2, icon::PALETTE, "Choisir un thème", "La galerie, et ceux à débloquer"),
+        (3, icon::IMAGE, "Choisir un fond", "Animé, composé, ou ta propre vidéo"),
+        (0, icon::PAINT_BRUSH, "Régler les couleurs", "Pour créer ton thème à toi"),
+        (1, icon::TEXT_AA, "Police et formes", "Arrondis, verre, animations"),
+    ] {
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
+        let h = hover_t(ui, &resp);
+        ui.painter().rect(r, th.rad(), mix(th.card.0, th.hover.0, h), Stroke::new(1.0, mix(th.line.0, th.primary.0, 0.7 * h)), StrokeKind::Inside);
+        ui.painter().text(pos2(r.left() + 28.0, r.center().y), Align2::CENTER_CENTER, ic, FontId::proportional(22.0), th.primary.0);
+        line(ui, Rect::from_min_max(pos2(r.left() + 56.0, r.top() + 8.0), pos2(r.right() - 34.0, r.center().y + 2.0)), name, FontId::new(14.5, semi()), th.text.0);
+        line(ui, Rect::from_min_max(pos2(r.left() + 56.0, r.center().y + 1.0), pos2(r.right() - 34.0, r.bottom() - 7.0)), about, FontId::proportional(12.5), th.text_dim.0);
+        ui.painter().text(pos2(r.right() - 20.0 + 3.0 * h, r.center().y), Align2::CENTER_CENTER, icon::CARET_RIGHT, FontId::proportional(15.0), mix(th.text_dim.0, th.text.0, h));
+        focus_ring(ui, &resp, r, th.rad(), th);
+        label_for(&resp, name);
+        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            to = Some(tab);
+        }
+    }
+    if let Some(tab) = to {
+        app.editor.tab = tab;
+        app.acts.push(Action::Go(View::Themes));
+    }
+    ui.add_space(6.0);
+    let mut v = f64::from(app.cfg.zoom) * 100.0;
+    let r = slider(ui, th, "Taille de l'interface", &mut v, 70.0..=160.0, 5.0, " %");
+    app.cfg.zoom = (v / 100.0) as f32;
+    // Appliquée au relâchement : sinon le curseur glisse sous la souris.
+    if r.drag_stopped() || (r.changed() && !r.dragged()) {
+        ui.ctx().set_zoom_factor(app.cfg.zoom);
         app.acts.push(Action::SaveConfig);
     }
-    if toggle(ui, th, &mut app.cfg.close_hides, "Garder la musique quand je ferme la fenêtre") {
-        app.acts.push(Action::SaveConfig);
+}
+fn library(app: &mut App, ui: &mut Ui, th: &Theme) {
+    let mut shown = !app.cfg.library_hidden;
+    if toggle(ui, th, &mut shown, "Montrer la colonne des playlists") {
+        app.acts.push(Action::Library);
     }
-    dim(ui, th, if app.cfg.close_hides { "Fermer range Waves près de l'horloge. Pour l'arrêter : clic droit sur son icône, puis « Quitter »." } else { "Fermer la fenêtre arrête la musique et quitte Waves." });
-    section(ui, "Barre du haut");
+    dim(ui, th, "Ou Alt + Maj + L, n'importe quand. Tire son bord pour l'élargir, et tes playlists pour changer leur ordre.");
+    ui.add_space(6.0);
+    if button(ui, th, icon::LAYOUT, "La mettre ailleurs", Kind::Quiet).clicked() {
+        app.acts.push(Action::Settings(SetPage::Layout));
+    }
+}
+fn top_bar(app: &mut App, ui: &mut Ui, th: &Theme) {
     let (before, b) = (app.cfg.bar, &mut app.cfg.bar);
-    let row = |ui: &mut Ui, name: &str, f: &mut dyn FnMut(&mut Ui)| {
-        ui.horizontal(|ui| {
-            ui.allocate_ui_with_layout(vec2(110.0, 34.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.set_min_width(110.0);
-                ui.label(name);
-            });
-            f(ui);
-        });
-    };
-    row(ui, "Place", &mut |ui| { segmented(ui, th, &mut b.place, &[(BarPlace::Above, "À part"), (BarPlace::Merged, "Fondue"), (BarPlace::Hidden, "Cachée")]); });
-    row(ui, "Boutons", &mut |ui| { segmented(ui, th, &mut b.buttons, &[(BarButtons::Dots, "Ronds à droite"), (BarButtons::DotsLeft, "Ronds à gauche"), (BarButtons::Windows, "Windows")]); });
-    if b.place != BarPlace::Merged {
-        row(ui, "Couleur", &mut |ui| { segmented(ui, th, &mut b.themed, &[(false, "Noire"), (true, "Du thème")]); });
-    }
+    ui.label("Place");
+    segmented(ui, th, &mut b.place, &[(BarPlace::Above, "À part"), (BarPlace::Merged, "Fondue"), (BarPlace::Hidden, "Cachée")]);
     dim(ui, th, match b.place {
         BarPlace::Above => "Une barre à part, tout en haut de la fenêtre.",
-        BarPlace::Merged => "Plus de barre : les boutons sont à côté de la recherche. Tiens un endroit vide de cette ligne pour déplacer Waves.",
-        BarPlace::Hidden => "Plus rien en haut. Touche le bord du haut avec la souris pour la faire descendre.",
+        BarPlace::Merged => "Les boutons vont à côté de la recherche. Tiens un endroit vide de cette ligne pour déplacer Waves.",
+        BarPlace::Hidden => "Touche le bord du haut avec la souris pour la faire descendre.",
     });
+    ui.add_space(10.0);
+    ui.label("Boutons");
+    segmented(ui, th, &mut b.buttons, &[(BarButtons::Dots, "Ronds à droite"), (BarButtons::DotsLeft, "À gauche"), (BarButtons::Windows, "Windows")]);
+    if b.place != BarPlace::Merged {
+        ui.add_space(10.0);
+        ui.label("Couleur");
+        segmented(ui, th, &mut b.themed, &[(false, "Noire"), (true, "Du thème")]);
+    }
     if *b != before {
         app.acts.push(Action::SaveConfig);
     }
-    section(ui, "Affichage");
-    let mut shown = !app.cfg.library_hidden;
-    if toggle(ui, th, &mut shown, "Montrer la colonne des playlists (Alt+Maj+L)") {
-        app.acts.push(Action::Library);
-    }
-    ui.horizontal(|ui| {
-        ui.label("Taille de l'interface");
-        ui.spacing_mut().slider_width = 200.0;
-        let r = ui.add(egui::Slider::new(&mut app.cfg.zoom, 0.7..=1.6).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0)));
-        // Appliquée au relâchement : sinon le curseur glisse sous la souris.
-        if r.drag_stopped() || (r.changed() && !r.dragged()) {
-            ui.ctx().set_zoom_factor(app.cfg.zoom);
-            app.acts.push(Action::SaveConfig);
-        }
-    });
-    ui.horizontal(|ui| {
-        go(ui, app, th, icon::PALETTE, "Changer le thème", View::Themes);
-        if button(ui, th, icon::LAYOUT, "Changer la disposition", Kind::Quiet).clicked() {
-            app.set_page = SetPage::Layout;
-        }
-    });
 }
-fn capsule(app: &mut App, ui: &mut Ui, th: &Theme) {
-    if toggle(ui, th, &mut app.cfg.capsule_on, "Utiliser la capsule") {
+fn window(app: &mut App, ui: &mut Ui, th: &Theme) {
+    ui.label(egui::RichText::new("Ouvrir").font(FontId::new(15.0, semi())));
+    if crate::install::settled() {
+        let mut on = app.cfg.startup.unwrap_or(false);
+        if toggle(ui, th, &mut on, if app.cfg.capsule_on { "Démarrer avec Windows, en capsule" } else { "Démarrer avec Windows, près de l'horloge" }) {
+            app.acts.push(Action::Startup(on));
+        }
+    }
+    if toggle(ui, th, &mut app.cfg.opening, "Dessiner le logo à l'ouverture") {
+        app.acts.push(Action::SaveConfig);
+    }
+    if app.cfg.opening && button(ui, th, icon::PLAY, "Revoir le logo", Kind::Quiet).clicked() {
+        app.opening.wanted = true;
+    }
+    ui.add_space(12.0);
+    ui.label(egui::RichText::new("Réduire et fermer").font(FontId::new(15.0, semi())));
+    if app.cfg.capsule_on && toggle(ui, th, &mut app.cfg.mini_auto, "Passer en capsule quand je réduis") {
+        app.acts.push(Action::SaveConfig);
+    }
+    if toggle(ui, th, &mut app.cfg.close_hides, "Garder la musique quand je ferme") {
+        app.acts.push(Action::SaveConfig);
+    }
+    dim(ui, th, if app.cfg.close_hides { "Waves se range près de l'horloge. Pour l'arrêter : clic droit sur son icône, puis « Quitter »." } else { "Fermer la fenêtre arrête la musique et quitte Waves." });
+}
+fn capsule(app: &mut App, ui: &mut Ui, th: &Theme, part: SetPage) {
+    // L'interrupteur n'est que sur la première page, sauf si elle est éteinte.
+    if (part == SetPage::CapShow || !app.cfg.capsule_on) && toggle(ui, th, &mut app.cfg.capsule_on, "Utiliser la capsule") {
         if app.mini {
             app.acts.push(Action::MiniClose);
         }
         app.acts.push(Action::SaveConfig);
     }
     if !app.cfg.capsule_on {
-        dim(ui, th, "Elle ne s'ouvre plus : Waves se réduit normalement dans la barre des tâches, et son bouton quitte le lecteur. Tes réglages de capsule sont gardés.");
+        dim(ui, th, "Elle ne s'ouvre plus : Waves se réduit dans la barre des tâches. Tes réglages de capsule sont gardés.");
         return;
     }
-    ui.add_space(8.0);
     let before = app.cfg.capsule.clone();
-    let key = ui.scope_id().with("etat-apercu");
-    let mut state: u8 = ui.data(|d| d.get_temp(key)).unwrap_or(0);
-    // Un fond clair et sombre à la fois : la transparence se voit.
-    let high = 24.0 + 160.0 * (super::island::unit(app)).min((ui.available_width() - 24.0) / 420.0);
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), high.max(120.0)), Sense::hover());
-    let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
-    p.rect_filled(r, th.rad(), mix(th.bg.0, th.secondary.0, 0.55));
-    for (i, c) in [th.tertiary.0, th.alternate.0, th.primary.0, th.bg.0].into_iter().enumerate() {
-        let x = r.left() + r.width() * (0.16 + 0.23 * i as f32);
-        p.circle_filled(pos2(x, r.center().y + if i % 2 == 0 { -14.0 } else { 18.0 }), 44.0, c.gamma_multiply(0.75));
-    }
-    super::island::preview(app, ui, r, state);
-    ui.add_space(4.0);
-    segmented(ui, th, &mut state, &[(0, "Au repos"), (1, "Nouveau titre"), (2, "Ouverte")]);
-    ui.data_mut(|d| d.insert_temp(key, state));
-
-    section(ui, "Couleur");
     let c = &mut app.cfg.capsule;
-    segmented(ui, th, &mut c.look, &[(Look::Black, "Noire"), (Look::Theme, "Thème"), (Look::Cover, "Pochette"), (Look::Own, "À moi")]);
-    if c.look == Look::Own {
-        ui.horizontal_wrapped(|ui| {
-            for h in [0x2a1f5cu32, 0x14213d, 0x0b3d2e, 0x5c1a2e, 0x3b2a1a, 0xf2f4ff, 0xffd9a0, 0xffc2e2] {
-                let [_, r, g, b] = h.to_be_bytes();
-                let own = Color32::from_rgb(r, g, b);
-                let (at, r) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
-                ui.painter().circle_filled(at.center(), 12.0 + hover_t(ui, &r), own);
-                ui.painter().circle_stroke(at.center(), 14.0, Stroke::new(if c.color.0 == own { 2.0 } else { 0.0 }, th.primary.0));
-                label_for(&r, &Hex(own).text());
-                if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    c.color = Hex(own);
-                }
+    match part {
+        SetPage::CapShow => {
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new("Au repos").font(FontId::new(15.0, semi())));
+            toggle(ui, th, &mut c.cover, "La pochette");
+            toggle(ui, th, &mut c.title, "Le titre");
+            toggle(ui, th, &mut c.bars, "Les barres qui bougent");
+            ui.add_space(10.0);
+            if *c != Capsule::default() && button(ui, th, icon::ARROW_COUNTER_CLOCKWISE, "Tout remettre comme au départ", Kind::Quiet).clicked() {
+                *c = Capsule::default();
             }
-            egui::color_picker::color_edit_button_srgba(ui, &mut c.color.0, egui::color_picker::Alpha::Opaque).on_hover_text("Choisir une autre couleur");
-        });
-    }
-    let slider = |ui: &mut Ui, name: &str, v: &mut f64, range: std::ops::RangeInclusive<f64>, step: f64, unit: &'static str| {
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(120.0, 24.0), Sense::hover());
-            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, name, FontId::proportional(14.0), th.text.0);
-            ui.spacing_mut().slider_width = 220.0;
-            ui.add(egui::Slider::new(v, range).step_by(step).custom_formatter(move |v, _| format!("{v:.0}{unit}")));
-        });
-    };
-    let mut v = f64::from(c.opacity);
-    slider(ui, "Opacité", &mut v, 40.0..=100.0, 5.0, " %");
-    c.opacity = v as u8;
-
-    section(ui, "Taille");
-    let mut v = f64::from(c.scale);
-    slider(ui, "Échelle", &mut v, 70.0..=170.0, 5.0, " %");
-    c.scale = v as u8;
-    if c.title {
-        let mut v = f64::from(c.width);
-        slider(ui, "Largeur au repos", &mut v, 140.0..=360.0, 4.0, "");
-        c.width = v as u16;
-    }
-
-    section(ui, "Au repos, elle montre");
-    toggle(ui, th, &mut c.cover, "La pochette");
-    toggle(ui, th, &mut c.title, "Le titre");
-    toggle(ui, th, &mut c.bars, "Les barres qui bougent");
-    section(ui, "Comportement");
-    toggle(ui, th, &mut c.news, "S'élargir à chaque nouveau titre");
-    toggle(ui, th, &mut c.roll, "Faire défiler les titres trop longs");
-    ui.add_space(6.0);
-    if *c != Capsule::default() && button(ui, th, icon::ARROW_COUNTER_CLOCKWISE, "Remettre comme au départ", Kind::Quiet).clicked() {
-        *c = Capsule::default();
+        }
+        SetPage::CapLook => {
+            segmented(ui, th, &mut c.look, &[(Look::Black, "Noire"), (Look::Theme, "Thème"), (Look::Cover, "Pochette"), (Look::Own, "À moi")]);
+            if c.look == Look::Own {
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    for h in [0x2a1f5cu32, 0x14213d, 0x0b3d2e, 0x5c1a2e, 0x3b2a1a, 0xf2f4ff, 0xffd9a0, 0xffc2e2] {
+                        let [_, r, g, b] = h.to_be_bytes();
+                        let own = Color32::from_rgb(r, g, b);
+                        let (at, r) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
+                        ui.painter().circle_filled(at.center(), 12.0 + hover_t(ui, &r), own);
+                        ui.painter().circle_stroke(at.center(), 14.0, Stroke::new(if c.color.0 == own { 2.0 } else { 0.0 }, th.primary.0));
+                        label_for(&r, &Hex(own).text());
+                        if r.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                            c.color = Hex(own);
+                        }
+                    }
+                    egui::color_picker::color_edit_button_srgba(ui, &mut c.color.0, egui::color_picker::Alpha::Opaque).on_hover_text("Choisir une autre couleur");
+                });
+            }
+            ui.add_space(6.0);
+            let mut v = f64::from(c.opacity);
+            slider(ui, th, "Opacité", &mut v, 40.0..=100.0, 5.0, " %");
+            c.opacity = v as u8;
+        }
+        SetPage::CapSize => {
+            let mut v = f64::from(c.scale);
+            slider(ui, th, "Taille", &mut v, 70.0..=170.0, 5.0, " %");
+            c.scale = v as u8;
+            if c.title {
+                let mut v = f64::from(c.width);
+                slider(ui, th, "Largeur au repos", &mut v, 140.0..=360.0, 4.0, "");
+                c.width = v as u16;
+            }
+        }
+        _ => {
+            toggle(ui, th, &mut c.news, "S'élargir à chaque nouveau titre");
+            toggle(ui, th, &mut c.roll, "Faire défiler les titres trop longs");
+        }
     }
     // Enregistré une fois la souris relâchée, pas à chaque pixel d'un curseur.
     let dirty = ui.scope_id().with("a-enregistrer");
@@ -528,78 +496,97 @@ fn capsule(app: &mut App, ui: &mut Ui, th: &Theme) {
         ui.data_mut(|d| d.insert_temp(dirty, false));
         app.acts.push(Action::SaveConfig);
     }
-}
-fn full(app: &mut App, ui: &mut Ui, th: &Theme) {
-    dim(ui, th, "Le vinyle, les vagues en rythme et les paroles ont aussi leur bouton en bas du plein écran.");
-    section(ui, "Vinyle");
-    if toggle(ui, th, &mut app.cfg.vinyl, "Un disque qui tourne à côté de la pochette") {
-        app.acts.push(Action::SaveConfig);
-    }
-    dim(ui, th, "Il porte la pochette en son centre, tourne avec la musique et ralentit en pause.");
-    if crate::lyrics::BUILT {
-        section(ui, "Paroles");
-        if toggle(ui, th, &mut app.cfg.lyrics, "Montrer les paroles en plein écran") {
+    if part == SetPage::CapDo {
+        if toggle(ui, th, &mut app.cfg.mini_auto, "S'ouvrir quand je réduis Waves") {
             app.acts.push(Action::SaveConfig);
         }
-        dim(ui, th, "Spotify interdit aux apps d'ajouter les paroles d'un autre service, et peut couper ton Client ID.");
-        if app.cfg.lyrics {
-            if toggle(ui, th, &mut app.cfg.translate, "Traduire chaque ligne") {
-                app.acts.push(Action::SaveConfig);
-            }
-            if app.cfg.translate {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("En");
-                    let mut to = crate::translate::lang(&app.cfg.translate_to);
-                    if segmented(ui, th, &mut to, &crate::translate::LANGS) {
-                        app.cfg.translate_to = to.into();
-                        app.acts.push(Action::SaveConfig);
-                    }
-                });
-                dim(ui, th, "Le texte des paroles est envoyé à Google Traduction, sans compte. Ce n'est pas un accès officiel : il peut cesser de marcher.");
-            }
+        if toggle(ui, th, &mut app.cfg.tuck, "Rentrer dans le bord pendant un jeu en plein écran") {
+            app.acts.push(Action::SaveConfig);
         }
-        dim(ui, th, "Elles viennent de LRCLIB, une base ouverte. Elle reçoit le titre, l'artiste, l'album et la durée de ce que tu écoutes en plein écran, jamais ton compte.");
     }
-    section(ui, "Vagues");
-    if toggle(ui, th, &mut app.cfg.beat, "Faire bouger les vagues avec la musique") {
+}
+fn vinyl(app: &mut App, ui: &mut Ui, th: &Theme) {
+    if toggle(ui, th, &mut app.cfg.vinyl, "Sortir le vinyle") {
         app.acts.push(Action::SaveConfig);
     }
-    dim(ui, th, "Les graves soulèvent la vague de devant, les voix celle du milieu, les aigus celle du fond. Seulement quand la musique sort de ce PC. Le son n'est ni gardé ni envoyé, mais Spotify interdit aux apps de l'analyser, et peut couper ton Client ID.");
-    section(ui, "Écran de veille");
+    if app.cfg.vinyl {
+        ui.add_space(8.0);
+        super::vinyls::picker(app, ui, th);
+    }
+}
+fn lyrics(app: &mut App, ui: &mut Ui, th: &Theme) {
+    if !crate::lyrics::BUILT {
+        dim(ui, th, "Cette version de Waves n'a pas les paroles.");
+        return;
+    }
+    if toggle(ui, th, &mut app.cfg.lyrics, "Montrer les paroles") {
+        app.acts.push(Action::SaveConfig);
+    }
+    if app.cfg.lyrics {
+        if toggle(ui, th, &mut app.cfg.translate, "Traduire chaque ligne") {
+            app.acts.push(Action::SaveConfig);
+        }
+        if app.cfg.translate {
+            let now = crate::translate::lang(&app.cfg.translate_to);
+            let mut to = now;
+            egui::ComboBox::from_id_salt("langue").selected_text(crate::translate::LANGS.iter().find(|l| l.0 == now).map_or("", |l| l.1)).width(180.0).show_ui(ui, |ui| {
+                for (code, name) in crate::translate::LANGS {
+                    ui.selectable_value(&mut to, code, name);
+                }
+            });
+            if to != now {
+                app.cfg.translate_to = to.into();
+                app.acts.push(Action::SaveConfig);
+            }
+            dim(ui, th, "Le texte passe par Google Traduction, sans compte. Cet accès n'est pas officiel et peut cesser de marcher.");
+        }
+    }
+    ui.add_space(6.0);
+    dim(ui, th, "Elles viennent de LRCLIB, qui reçoit le titre, l'artiste, l'album et la durée, jamais ton compte.");
+    dim(ui, th, "Spotify interdit aux apps d'ajouter les paroles d'un autre service, et peut couper ton Client ID.");
+}
+fn sea(app: &mut App, ui: &mut Ui, th: &Theme) {
+    if toggle(ui, th, &mut app.cfg.beat, "Bouger avec la musique") {
+        app.acts.push(Action::SaveConfig);
+    }
+    dim(ui, th, "Les basses devant, les voix au milieu, les aigus au fond. Seulement quand la musique sort de ce PC.");
+    dim(ui, th, "Le son n'est ni gardé ni envoyé, mais Spotify interdit aux apps de l'analyser, et peut couper ton Client ID.");
+}
+fn veille(app: &mut App, ui: &mut Ui, th: &Theme) {
     let mut on = app.cfg.veille > 0;
-    if toggle(ui, th, &mut on, "Ouvrir la vue plein écran quand je ne touche plus au PC") {
+    if toggle(ui, th, &mut on, "Ouvrir le plein écran tout seul") {
         app.cfg.veille = if on { 5 } else { 0 };
         app.acts.push(Action::SaveConfig);
     }
     if on {
-        ui.horizontal(|ui| {
-            ui.label("Après");
-            if segmented(ui, th, &mut app.cfg.veille, &[(2, "2 min"), (5, "5 min"), (10, "10 min"), (20, "20 min")]) {
-                app.acts.push(Action::SaveConfig);
-            }
-        });
+        ui.add_space(6.0);
+        ui.label("Après, sans geste");
+        if segmented(ui, th, &mut app.cfg.veille, &[(2, "2 min"), (5, "5 min"), (10, "10 min"), (20, "20 min")]) {
+            app.acts.push(Action::SaveConfig);
+        }
         let key = ui.scope_id().with("ecrans");
         let several = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or_else(|| super::veille::screens().len() > 1);
         ui.data_mut(|d| d.insert_temp(key, several));
         if several {
-            ui.horizontal(|ui| {
-                ui.label("Sur");
-                if segmented(ui, th, &mut app.cfg.veille_on, &[(0, "tous les écrans"), (1, "le principal"), (2, "le deuxième")]) {
-                    app.acts.push(Action::SaveConfig);
-                }
-            });
+            ui.add_space(6.0);
+            ui.label("Sur quel écran");
+            if segmented(ui, th, &mut app.cfg.veille_on, &[(0, "Tous"), (1, "Principal"), (2, "Deuxième")]) {
+                app.acts.push(Action::SaveConfig);
+            }
         }
+        ui.add_space(8.0);
         if button(ui, th, icon::MOON, "Essayer", Kind::Quiet).clicked() {
             app.acts.push(Action::Veille);
         }
     }
-    dim(ui, th, "Seulement quand la musique joue, jamais pendant un plein écran ou quand un autre programme fait du son. Un geste la referme. Si Windows éteint l'écran plus tôt, tu ne la verras pas.");
+    ui.add_space(4.0);
+    dim(ui, th, "Seulement quand la musique joue, jamais pendant un jeu ou une vidéo. Un geste la referme.");
 }
 fn games(app: &mut App, ui: &mut Ui, th: &Theme) {
-    if toggle(ui, th, &mut app.cfg.play_games, "Lancer la playlist d'un jeu quand je l'ouvre") {
+    if toggle(ui, th, &mut app.cfg.play_games, "Lancer sa playlist quand j'ouvre un jeu") {
         app.acts.push(Action::SaveConfig);
     }
-    if app.cfg.capsule_on && toggle(ui, th, &mut app.cfg.tuck, "Rentrer la capsule dans le bord quand un jeu est en plein écran") {
+    if app.cfg.capsule_on && toggle(ui, th, &mut app.cfg.tuck, "Rentrer la capsule dans le bord pendant un jeu") {
         app.acts.push(Action::SaveConfig);
     }
     section(ui, "Mes jeux");
@@ -610,12 +597,13 @@ fn games(app: &mut App, ui: &mut Ui, th: &Theme) {
             ui.horizontal(|ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(egui::RichText::new(icon::GAME_CONTROLLER).size(19.0).color(th.primary.0));
-                let room = (ui.available_width() - 272.0).max(80.0);
+                let list = (ui.available_width() * 0.46).clamp(110.0, 200.0);
+                let room = (ui.available_width() - list - 72.0).max(60.0);
                 let (r, _) = ui.allocate_exact_size(vec2(room, 24.0), Sense::hover());
                 line(ui, r, &g.name, FontId::new(14.0, semi()), th.text.0);
                 let current = lists.iter().find(|p| p.0 == g.playlist).map_or(if g.playlist.is_empty() { "Choisir une playlist" } else { "Playlist introuvable" }, |p| p.1.as_str());
                 let before = g.playlist.clone();
-                egui::ComboBox::from_id_salt(("jeu", &g.exe)).selected_text(current).width(200.0).truncate().show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt(("jeu", &g.exe)).selected_text(current).width(list).truncate().show_ui(ui, |ui| {
                     for (id, name) in &lists {
                         ui.selectable_value(&mut g.playlist, id.clone(), name);
                     }
@@ -650,27 +638,10 @@ fn games(app: &mut App, ui: &mut Ui, th: &Theme) {
             app.acts.push(Action::GamePick);
         }
     });
-    dim(ui, th, "Un jeu déjà vu en plein écran est proposé ici. Waves lit seulement le nom du programme au premier plan, et garde cette liste sur ce PC.");
-}
-fn talk(app: &mut App, ui: &mut Ui, th: &Theme) {
-    section(ui, "Voix");
-    if toggle(ui, th, &mut app.cfg.duck, "Baisser la musique quand quelqu'un parle sur Discord") {
-        app.acts.push(Action::SaveConfig);
-    }
-    if app.cfg.duck {
-        ui.horizontal(|ui| {
-            ui.label("Volume gardé");
-            if segmented(ui, th, &mut app.cfg.duck_to, &[(60, "60 %"), (35, "35 %"), (15, "15 %")]) {
-                app.acts.push(Action::SaveConfig);
-            }
-        });
-    }
-    dim(ui, th, "Waves lit seulement le niveau sonore de Discord. Il n'écoute et n'enregistre aucune voix.");
-    section(ui, "Mon statut");
-    discord(app, ui, th);
+    dim(ui, th, "Les jeux déjà vus en plein écran sont proposés ici. Waves lit seulement leur nom, et la liste reste sur ce PC.");
 }
 fn videos(app: &mut App, ui: &mut Ui, th: &Theme) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let ok = app.ytdlp.is_some();
         ui.label(egui::RichText::new(if ok { icon::CHECK_CIRCLE } else { icon::DOWNLOAD_SIMPLE }).size(19.0).color(if ok { th.success.0 } else { th.warning.0 }));
         ui.label(if ok { "yt-dlp est installé : les liens de vidéos fonctionnent." } else { "yt-dlp manque : seuls les fichiers locaux fonctionnent." });
@@ -683,7 +654,7 @@ fn videos(app: &mut App, ui: &mut Ui, th: &Theme) {
     dim(ui, th, "La reconnaissance envoie une empreinte du son au service Shazam, jamais la vidéo ni ton compte. Cet accès n'est pas officiel et peut cesser de marcher.");
 }
 fn account(app: &mut App, ui: &mut Ui, th: &Theme) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(if app.demo { "Démonstration, sans compte.".to_owned() } else { format!("Connecté : {}", app.me.name) });
         if button(ui, th, icon::SIGN_OUT, if app.demo { "Quitter la démo" } else { "Se déconnecter" }, Kind::Danger).clicked() {
             app.acts.push(Action::Logout);
@@ -747,16 +718,10 @@ fn keys(ui: &mut Ui, th: &Theme) {
     ui.add_space(6.0);
     dim(ui, th, "Podcasts, livres audio, artistes, nouveautés et classements n'ont pas de page dans Waves : leurs raccourcis Spotify le rappellent.");
 }
-fn go(ui: &mut Ui, app: &mut App, th: &Theme, ic: &str, text: &str, v: View) {
-    if button(ui, th, ic, text, Kind::Quiet).clicked() {
-        app.acts.push(Action::Go(v));
-    }
-}
-
 fn version(app: &mut App, ui: &mut Ui, th: &Theme) {
     use crate::{install, update, update::State};
     let settled = install::settled();
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.label(egui::RichText::new(format!("Waves {}", install::VERSION)).font(FontId::new(14.0, semi())));
         if update::repo().is_none() {
             return;
@@ -806,6 +771,10 @@ fn discord(app: &mut App, ui: &mut Ui, th: &Theme) {
             app.acts.push(Action::Discord(on));
         }
         if app.cfg.discord {
+            let name = super::feats::level_name(&app.feats);
+            if toggle(ui, th, &mut app.cfg.discord_level, &format!("Ajouter mon niveau : « {name} »")) {
+                app.acts.push(Action::SaveConfig);
+            }
             let (c, ic, text) = match app.discord.as_ref().map(|d| d.state()) {
                 _ if app.demo => (th.info.0, icon::INFO, "En démo, rien n'est envoyé à Discord.".to_owned()),
                 Some(State::Ready) => (th.success.0, icon::CHECK_CIRCLE, "Relié à Discord. Ton statut dit « Écoute Waves », avec le titre, l'artiste et la pochette.".to_owned()),
@@ -824,7 +793,7 @@ fn discord(app: &mut App, ui: &mut Ui, th: &Theme) {
         return;
     }
     if app.discord_wait.is_none() {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Ton statut peut dire « Écoute Waves », avec le titre et la pochette.");
             if button(ui, th, icon::ARROW_SQUARE_OUT, "Commencer", Kind::Quiet).clicked() {
                 app.acts.push(Action::DiscordPage);
@@ -836,7 +805,7 @@ fn discord(app: &mut App, ui: &mut Ui, th: &Theme) {
     step(ui, th, "1", "Clique sur « New Application » et appelle-la « Waves »", "C'est ce nom que Discord affichera. Accepte leurs conditions, puis « Create ».");
     step(ui, th, "2", "Copie l'« Application ID »", "Sur la page « General Information ». Pas le « Token » ni le « Secret », qui ne se donnent jamais.");
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.add(egui::Spinner::new().color(th.primary.0));
         ui.label("Waves attend la copie et fait le reste.");
         if button(ui, th, "", "Rouvrir la page", Kind::Quiet).clicked() {
@@ -845,8 +814,8 @@ fn discord(app: &mut App, ui: &mut Ui, th: &Theme) {
     });
     let key = ui.scope_id().with("numero-discord");
     let mut typed: String = ui.data(|d| d.get_temp(key)).unwrap_or_default();
-    ui.horizontal(|ui| {
-        field(ui, th, &mut typed, "Ou colle le numéro ici", icon::IDENTIFICATION_CARD, 340.0, false);
+    ui.horizontal_wrapped(|ui| {
+        field(ui, th, &mut typed, "Ou colle le numéro ici", icon::IDENTIFICATION_CARD, ui.available_width().min(340.0), false);
         if crate::discord::is_id(typed.trim()) && button(ui, th, "", "Valider", Kind::Main).clicked() {
             app.cfg.discord_id = typed.trim().to_owned();
             app.acts.push(Action::Discord(true));
@@ -859,13 +828,13 @@ fn spotify_app(app: &mut App, ui: &mut Ui, th: &Theme) {
     match app.app_state.clone() {
         AppState::Ready => notice(ui, th, th.success.0, icon::CHECK_CIRCLE, "L'app Spotify est prête.", |_| {}),
         AppState::Opening => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add(egui::Spinner::new().color(th.primary.0));
                 ui.label("L'app Spotify s'ouvre…");
             });
         }
         AppState::Installing | AppState::Login => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add(egui::Spinner::new().color(th.primary.0));
                 ui.label(if app.app_state == AppState::Login { "Connecte-toi dans l'app Spotify, avec le même compte. Waves continue ensuite tout seul." } else { "L'app Spotify s'installe, une minute ou deux…" });
             });
@@ -899,7 +868,7 @@ fn player(app: &mut App, ui: &mut Ui, th: &Theme) {
             });
         }
         SoloState::Starting => {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.add(egui::Spinner::new().color(th.primary.0));
                 ui.label("Soloist démarre…");
             });

@@ -6,7 +6,7 @@
 use crate::feats::{Heard, When};
 use crate::model::{Cover, Named, Track};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -83,14 +83,29 @@ pub struct Recap {
     pub plays: u32,
     pub distinct: usize,
     pub days: usize,
-    /// Le jour le plus musical.
-    pub best: Option<(String, f64)>,
     /// Du plus écouté au moins écouté.
     pub songs: Vec<(String, Song, Play)>,
-    /// Nom, pochette de son titre le plus écouté, écoute.
+    /// Nom, pochette de son titre le plus écouté, écoute. Du plus long au plus court.
     pub artists: Vec<(Named, Cover, Play)>,
     /// Une barre par jour, par mois ou par année : nom court, nom long, secondes.
     pub bars: Vec<(String, String, f64)>,
+    /// Places de la période d'avant, par adresse de titre et par nom d'artiste. `None` : rien à comparer.
+    pub was: Option<(HashMap<String, usize>, HashMap<String, usize>)>,
+}
+/// Un titre beaucoup écouté autrefois, et plus depuis `days` jours.
+#[derive(Clone, Debug)]
+pub struct Lost {
+    pub uri: String,
+    pub song: Song,
+    pub play: Play,
+    pub days: i32,
+}
+/// Il faut l'avoir vraiment aimé, puis laissé un mois.
+const LOVED: u32 = 4;
+const AWAY: i32 = 30;
+/// Le même titre a parfois plusieurs adresses chez Spotify.
+pub fn song_key(name: &str, artists: &[Named]) -> String {
+    format!("{}\n{}", name.to_lowercase(), artists.first().map_or(String::new(), |a| a.name.to_lowercase()))
 }
 
 pub struct Stats {
@@ -225,11 +240,11 @@ impl Stats {
     pub fn recap(&self, span: Span, back: i32) -> Recap {
         self.recap_at(span, back, today())
     }
-    fn recap_at(&self, span: Span, back: i32, today: i32) -> Recap {
-        let (a, b) = self.range(span, back, today);
+    /// Les titres d'une période, du plus écouté au moins écouté, et le temps de chaque jour.
+    fn tally(&self, r: (i32, i32)) -> (Vec<(String, Song, Play)>, BTreeMap<i32, f64>) {
         let mut songs: HashMap<&str, (&Song, Play)> = HashMap::new();
         let mut per_day: BTreeMap<i32, f64> = BTreeMap::new();
-        for (day, month, plays) in self.within((a, b)) {
+        for (day, month, plays) in self.within(r) {
             for (uri, p) in plays {
                 *per_day.entry(day).or_default() += p.secs;
                 if let Some(s) = month.songs.get(uri) {
@@ -242,20 +257,57 @@ impl Stats {
         // Un titre à peine entamé n'est pas un titre écouté.
         let mut list: Vec<_> = songs.into_iter().filter(|(_, (_, p))| p.n > 0).map(|(u, (s, p))| (u.to_owned(), s.clone(), p)).collect();
         list.sort_by(|x, y| rank(&x.2, &y.2).then_with(|| x.0.cmp(&y.0)));
+        (list, per_day)
+    }
+    /// Leurs artistes, par temps, comme sur leur page : le premier est le même partout.
+    fn credits(list: &[(String, Song, Play)]) -> Vec<(Named, Cover, Play)> {
         let mut artists: Vec<(Named, Cover, Play)> = vec![];
         let mut place: HashMap<String, usize> = HashMap::new();
-        for (_, s, p) in &list {
-            for w in &s.artists {
-                let i = *place.entry(w.name.to_lowercase()).or_insert_with(|| { artists.push((w.clone(), s.cover.clone(), Play::default())); artists.len() - 1 });
+        for (_, s, p) in list {
+            for (k, w) in s.artists.iter().enumerate() {
+                let low = w.name.to_lowercase();
+                // Crédité deux fois sur le même titre, il ne l'a écouté qu'une.
+                if s.artists[..k].iter().any(|o| o.name.to_lowercase() == low) {
+                    continue;
+                }
+                let i = *place.entry(low).or_insert_with(|| { artists.push((w.clone(), s.cover.clone(), Play::default())); artists.len() - 1 });
                 let e = &mut artists[i].2;
                 (e.n, e.secs) = (e.n + p.n, e.secs + p.secs);
             }
         }
-        artists.sort_by(|x, y| rank(&x.2, &y.2).then_with(|| x.0.name.cmp(&y.0.name)));
+        artists.sort_by(|x, y| y.2.secs.total_cmp(&x.2.secs).then_with(|| x.0.name.cmp(&y.0.name)));
+        artists
+    }
+    /// Jours où l'écoute a duré au moins `secs`, dans l'ordre.
+    pub fn days(&self, secs: f64) -> Vec<i32> {
+        self.within((self.oldest().unwrap_or(0), today())).filter(|x| x.2.values().map(|p| p.secs).sum::<f64>() >= secs).map(|x| x.0).collect()
+    }
+    /// Les titres aimés puis laissés, et tous ceux écoutés ces trente derniers jours.
+    pub fn lost(&self) -> (Vec<Lost>, HashSet<String>) {
+        self.lost_at(today())
+    }
+    fn lost_at(&self, today: i32) -> (Vec<Lost>, HashSet<String>) {
+        let mut all: HashMap<String, Lost> = HashMap::new();
+        for (day, month, plays) in self.within((self.oldest().unwrap_or(today), today)) {
+            for (uri, p) in plays.iter().filter(|x| x.1.n > 0) {
+                let Some(s) = month.songs.get(uri) else { continue };
+                let e = all.entry(song_key(&s.name, &s.artists)).or_insert_with(|| Lost { uri: uri.clone(), song: s.clone(), play: Play::default(), days: 0 });
+                (e.play.n, e.play.secs, e.days) = (e.play.n + p.n, e.play.secs + p.secs, today - day);
+            }
+        }
+        let recent = all.iter().filter(|x| x.1.days < AWAY).map(|x| x.0.clone()).collect();
+        let mut out: Vec<Lost> = all.into_values().filter(|l| l.days >= AWAY && l.play.n >= LOVED).collect();
+        out.sort_by(|a, b| b.play.n.cmp(&a.play.n).then_with(|| b.play.secs.total_cmp(&a.play.secs)).then_with(|| a.uri.cmp(&b.uri)));
+        (out, recent)
+    }
+    fn recap_at(&self, span: Span, back: i32, today: i32) -> Recap {
+        let (a, b) = self.range(span, back, today);
+        let (list, per_day) = self.tally((a, b));
+        let artists = Self::credits(&list);
         let name = |n: i32| { let (_, m, d) = date_of(n); format!("{} {}", first(d), MONTHS[m as usize - 1]) };
         let sum = |a: i32, b: i32| per_day.range(a..=b.max(a)).map(|x| x.1).sum::<f64>();
         let (ya, ma, _) = date_of(a);
-        let bars = match span {
+        let bars: Vec<(String, String, f64)> = match span {
             Span::Week => (a..=b).map(|n| { const D: [&str; 7] = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]; (D[(n - a) as usize].to_owned(), name(n), sum(n, n)) }).collect(),
             Span::Month => (a..=b).map(|n| { let d = date_of(n).2; (if d == 1 || d % 5 == 0 { d.to_string() } else { String::new() }, name(n), sum(n, n)) }).collect(),
             Span::Year => (1..=12u32).map(|m| { let (y2, m2) = month_of(index(ya, m) + 1); (SHORT[m as usize - 1].to_owned(), format!("{} {ya}", MONTHS[m as usize - 1]), sum(day_number(ya, m, 1), day_number(y2, m2, 1) - 1)) }).collect(),
@@ -276,9 +328,13 @@ impl Stats {
             (Span::Year, _) => ya.to_string(),
             (Span::All, _) => format!("Depuis le {} {ya}", name(a)),
         };
-        let before = (span != Span::All).then(|| self.range(span, back + 1, today)).filter(|r| self.oldest().is_some_and(|o| o <= r.1)).map(|r| self.within(r).flat_map(|x| x.2.values()).map(|p| p.secs).sum());
-        let best = per_day.iter().max_by(|x, y| x.1.total_cmp(y.1)).map(|(n, s)| (name(*n), *s));
-        Recap { title, secs: per_day.values().sum(), before, plays: list.iter().map(|x| x.2.n).sum(), distinct: list.len(), days: per_day.len(), best, songs: list, artists, bars }
+        let past = (span != Span::All).then(|| self.range(span, back + 1, today)).filter(|r| self.oldest().is_some_and(|o| o <= r.1)).map(|r| self.tally(r));
+        let before = past.as_ref().map(|p| p.1.values().sum());
+        let was = past.filter(|p| !p.0.is_empty()).map(|(l, _)| {
+            let who = Self::credits(&l).into_iter().enumerate().map(|(i, a)| (a.0.name.to_lowercase(), i)).collect();
+            (l.into_iter().enumerate().map(|(i, s)| (s.0, i)).collect(), who)
+        });
+        Recap { title, secs: per_day.values().sum(), before, plays: list.iter().map(|x| x.2.n).sum(), distinct: list.len(), days: per_day.len(), songs: list, artists, bars, was }
     }
     /// Un passé inventé, pour la démo. Il n'a pas de dossier : rien n'est lu, écrit ni effacé.
     pub fn invented() -> Self {
@@ -294,7 +350,12 @@ impl Stats {
             let (y, m, d) = date_of(now - ago);
             let month = self.months.entry(index(y, m)).or_default();
             for k in 0..(4 + mix(1) % 26) as i32 {
-                let t = &songs[mix(k + 5) % (12 + mix(k) % 48)];
+                let one = mix(k + 5) % (12 + mix(k) % 48);
+                // Quelques titres abandonnés depuis un moment, pour « Les oubliés ».
+                if one % 6 == 4 && ago < 34 + one as i32 {
+                    continue;
+                }
+                let t = &songs[one];
                 month.songs.entry(t.uri.clone()).or_insert_with(|| Song { name: t.name.clone(), artists: t.artists.clone(), album: t.album.clone(), cover: t.cover.clone(), ms: t.duration_ms });
                 let p = month.days.entry(d as u8).or_default().entry(t.uri.clone()).or_default();
                 (p.n, p.secs) = (p.n + 1, p.secs + t.duration_ms as f64 / 1000.0);
@@ -353,7 +414,7 @@ mod tests {
         assert_eq!((w.title.as_str(), w.secs, w.before, w.plays, w.days, w.bars.len()), ("Cette semaine", 700.0, Some(29.0), 5, 2, 7));
         let order: Vec<_> = w.songs.iter().map(|x| (x.1.name.as_str(), x.2.n)).collect();
         assert_eq!(order, [("a", 3), ("b", 1), ("c", 1)], "en boucle, une fois par tour");
-        assert_eq!((w.artists[0].0.name.as_str(), w.artists[0].2.n, w.best.unwrap().0.as_str()), ("Un", 4, "27 décembre"));
+        assert_eq!((w.artists[0].0.name.as_str(), w.artists[0].2.n), ("Un", 4));
         assert_eq!((w.bars[0].2, w.bars[6].2, w.bars[6].1.as_str()), (200.0, 500.0, "27 décembre"));
         let m = s.recap_at(Span::Month, 1, day);
         assert_eq!((m.title.as_str(), m.secs, m.bars.len(), m.before), ("Novembre 2026", 40.0, 30, None));
@@ -362,6 +423,32 @@ mod tests {
         let all = s.recap_at(Span::All, 0, day);
         assert_eq!((all.title.as_str(), all.bars.len(), all.secs), ("Depuis le 3 novembre 2026", 2, 769.0));
         assert_eq!(s.recap_at(Span::Week, 40, day).plays, 0);
+    }
+    #[test]
+    fn compare_a_la_periode_d_avant() {
+        let mut s = Stats::at(PathBuf::new());
+        let (a, b, c) = (track("a", "Un"), track("b", "Deux"), track("c", "Trois"));
+        for (t, secs, d) in [(&a, 400, 15), (&b, 200, 16), (&b, 600, 22), (&a, 200, 23), (&c, 40, 24)] {
+            play(&mut s, t, secs, (2026, 12, d));
+        }
+        let day = day_number(2026, 12, 27);
+        let (songs, who) = s.recap_at(Span::Week, 0, day).was.unwrap();
+        assert_eq!((songs["spotify:track:a"], songs["spotify:track:b"], songs.get("spotify:track:c")), (0, 1, None));
+        assert_eq!((who["un"], who["deux"], who.get("trois")), (0, 1, None));
+        assert!(s.recap_at(Span::All, 0, day).was.is_none() && s.recap_at(Span::Week, 1, day).was.is_none(), "rien avant, rien à comparer");
+    }
+    #[test]
+    fn retrouve_les_oublies() {
+        let mut s = Stats::at(PathBuf::new());
+        let day = day_number(2026, 12, 27);
+        // « a » est aimé puis laissé ; « b » l'était aussi, mais revient sous une autre adresse ; « c » n'a jamais compté.
+        play(&mut s, &track("a", "Un"), 1000, (2026, 10, 1));
+        play(&mut s, &track("b", "Un"), 1000, (2026, 10, 1));
+        play(&mut s, &track("c", "Un"), 200, (2026, 10, 1));
+        play(&mut s, &Track { uri: "spotify:track:b2".into(), ..track("b", "Un") }, 200, (2026, 12, 20));
+        let (l, recent) = s.lost_at(day);
+        assert_eq!(l.iter().map(|x| (x.song.name.as_str(), x.play.n, x.days)).collect::<Vec<_>>(), [("a", 5, 87)]);
+        assert!(recent.contains(&song_key("B", &track("b", "un").artists)) && recent.len() == 1);
     }
     #[test]
     fn garde_relit_et_efface() {

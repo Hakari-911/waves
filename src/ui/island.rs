@@ -717,7 +717,7 @@ pub fn content(app: &mut App, ui: &mut Ui, s: Rect, u: f32, live: bool) {
     }
 }
 /// La capsule telle qu'elle sera, dans un cadre des Paramètres. `state` : 0 au repos, 1 annonce, 2 ouverte.
-pub fn preview(app: &mut App, ui: &mut Ui, r: Rect, state: u8) {
+pub fn preview(app: &mut App, ui: &mut Ui, r: Rect, state: u8) -> Rect {
     let c = &app.cfg.capsule;
     let rest = rest(c);
     let to = [rest, news(rest), OPEN][state.min(2) as usize];
@@ -730,6 +730,7 @@ pub fn preview(app: &mut App, ui: &mut Ui, r: Rect, state: u8) {
     u2.set_clip_rect(r.intersect(ui.clip_rect()));
     body(app, &u2, s, u);
     content(app, &mut u2, s, u, false);
+    s
 }
 
 /// Les playlists où ranger le titre en cours, les dernières utilisées d'abord.

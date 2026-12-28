@@ -1,25 +1,34 @@
 //! Petits composants communs à toutes les pages.
 pub mod arrange;
+pub mod backs;
+pub mod bars;
 pub mod choice;
 pub mod colors;
+pub mod crown;
+pub mod decor;
 pub mod eq;
 pub mod feats;
+pub mod fonds;
 pub mod fx;
 pub mod glass;
 pub mod guide;
 pub mod island;
 pub mod mini;
+pub mod opening;
+pub mod pads;
 pub mod pages;
 pub mod passage;
 pub mod player;
 pub mod recap;
 pub mod scene;
+pub mod settings;
 pub mod setup;
 pub mod themes;
 pub mod titlebar;
 pub mod tracks;
 pub mod veille;
 pub mod video;
+pub mod vinyls;
 
 use crate::app::{Action, Now, View};
 use crate::images::Images;
@@ -217,7 +226,7 @@ pub fn toggle(ui: &mut Ui, th: &Theme, on: &mut bool, text: &str) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         let (rect, mut r) = ui.allocate_exact_size(vec2(40.0, 24.0), Sense::click());
-        let l = ui.add(egui::Label::new(text).sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand);
+        let l = ui.add(egui::Label::new(text).wrap().sense(Sense::click())).on_hover_cursor(CursorIcon::PointingHand);
         if r.clicked() || l.clicked() {
             *on = !*on;
             r.mark_changed();
@@ -276,75 +285,6 @@ pub fn bar(ui: &mut Ui, th: &Theme, id: &str, value: f32, width: f32, name: &str
     ui.painter().rect_filled(track, 2, th.selected.0);
     ui.painter().rect_filled(Rect::from_min_max(track.min, pos2(x, track.bottom())), 2, th.primary.0);
     ui.painter().rect_filled(Rect::from_center_size(pos2(x, track.center().y), vec2(4.0, 10.0 + 4.0 * t)), 2, th.text.0);
-    (d.live, d.done)
-}
-
-/// Barre d'avancement : la partie écoutée est une vague, comme le logo. Elle avance pendant la
-/// lecture, s'aplatit en pause, et le survol montre le moment visé. `always` la laisse avancer
-/// même quand une autre fenêtre est active.
-pub fn wave_bar(ui: &mut Ui, th: &Theme, value: f32, width: f32, playing: bool, total_ms: u64, always: bool) -> (Option<f32>, bool) {
-    const LENGTH: f32 = 30.0;
-    let d = drag_value(ui, "avancement", value, vec2(width, 24.0), "Avancement");
-    let (rect, y) = (d.rect, d.rect.center().y);
-    let ctx = ui.ctx().clone();
-    let t = ctx.animate_bool_responsive(d.r.id.with("survol"), d.r.hovered() || d.held);
-    // Après un saut, le curseur glisse jusqu'à sa place ; sous la souris, il la suit exactement.
-    let (id, target) = (d.r.id.with("place"), d.shown * rect.width());
-    if d.held {
-        fx::put(&ctx, id, target);
-    }
-    let x = rect.left() + fx::glide(&ctx, id, target, 16.0);
-
-    let pointed = d.r.hover_pos().filter(|_| total_ms > 0).map(|p| p.x.clamp(rect.left(), rect.right()));
-    let gap = 6.0;
-    if x + gap < rect.right() {
-        ui.painter().hline(x + gap..=rect.right(), y, Stroke::new(3.0, th.selected.0));
-        if let Some(p) = pointed.filter(|p| *p > x + gap) {
-            ui.painter().hline(x + gap..=p, y, Stroke::new(3.0, mix(th.selected.0, th.primary.0, 0.55 * t)));
-        }
-        ui.painter().circle_filled(pos2(rect.right(), y), 1.5, th.selected.0);
-    }
-
-    let moving = playing && !d.held && th.animation > 0.0;
-    let height = 3.6 * ctx.animate_bool_with_time(d.r.id.with("vague"), playing, 0.35 * th.animation);
-    let end = x - gap;
-    if end > rect.left() + 1.0 {
-        // La vague défile vers le curseur, et s'arrête où elle est quand la musique s'arrête.
-        let (phase, dt) = (d.r.id.with("phase"), ui.input(|i| i.stable_dt).min(0.1));
-        let mut shift = ui.data(|d| d.get_temp::<f32>(phase)).unwrap_or(0.0);
-        if moving {
-            shift = (shift + dt * 0.8).fract();
-            ui.data_mut(|d| d.insert_temp(phase, shift));
-        }
-        let steps = ((end - rect.left()) / 2.0).ceil().max(1.0) as usize;
-        let pts: Vec<_> = (0..=steps)
-            .map(|k| {
-                let px = egui::lerp(rect.left()..=end, k as f32 / steps as f32);
-                // Les deux bouts rejoignent la ligne droite.
-                let ease = ((px - rect.left()).min(end - px) / 14.0).clamp(0.0, 1.0);
-                pos2(px, y - (((px - rect.left()) / LENGTH - shift) * std::f32::consts::TAU).sin() * height * ease)
-            })
-            .collect();
-        let (from, to, left, span) = (th.secondary.0, th.primary.0, rect.left(), (end - rect.left()).max(1.0));
-        for e in [(pts[0], from), (pts[steps], to)] {
-            ui.painter().circle_filled(e.0, 1.75, e.1);
-        }
-        ui.painter().line(pts, egui::epaint::PathStroke::new_uv(3.5, move |_, p| mix(from, to, (p.x - left) / span)));
-        if moving && height > 0.0 && (always || ui.input(|i| i.focused)) {
-            ctx.request_repaint_after_secs(1.0 / 30.0);
-        }
-    }
-    ui.painter().rect_filled(Rect::from_center_size(pos2(x, y), vec2(4.0, 14.0 + 5.0 * t)), 2, th.text.0);
-
-    if let Some(px) = pointed.or(d.held.then_some(x)).filter(|_| t > 0.0 && total_ms > 0) {
-        let ms = ((px - rect.left()) / rect.width() * total_ms as f32) as u64;
-        let mut p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("moment")));
-        p.set_opacity(t);
-        let g = p.layout_no_wrap(clock(ms), FontId::new(12.5, semi()), th.text.0);
-        let b = Rect::from_center_size(pos2(px, y - 25.0), g.size() + vec2(16.0, 8.0));
-        p.rect(b, th.rad_small(), th.bg.0, Stroke::new(1.0, th.line.0), StrokeKind::Inside);
-        p.galley(b.center() - g.size() / 2.0, g, th.text.0);
-    }
     (d.live, d.done)
 }
 

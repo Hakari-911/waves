@@ -6,6 +6,33 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT: &str = "Nuit violette";
 pub const GLASS: &str = "Verre liquide";
 
+/// Décor vivant derrière les panneaux, propre aux thèmes à débloquer.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum Decor {
+    #[default]
+    None,
+    Forge,
+    Mercury,
+    Kintsugi,
+    Aurora,
+    Prism,
+    Deep,
+    Swell,
+    Glow,
+    Fireflies,
+    Cranes,
+    Stars,
+    Retro,
+    Blossom,
+    Storm,
+    Galaxy,
+    Hole,
+    Dragon,
+    /// Celui que l'utilisateur compose.
+    Mixed,
+    /// Sa vidéo, son GIF ou son image.
+    File,
+}
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Hex(pub Color32);
 impl Hex {
@@ -51,6 +78,7 @@ macro_rules! colors {
             pub floating_player: bool,
             /// Effet de verre : 0, des surfaces pleines ; 1, des plaques translucides sur un fond coloré.
             pub glass: f32,
+            pub decor: Decor,
             /// 0 coupe les animations, 1 est la vitesse normale.
             pub animation: f32,
         }
@@ -100,7 +128,7 @@ impl Default for Theme {
             text: h(0xf2f4ff), text_dim: h(0xa0b4ca), bg: h(0x1a212a), panel: h(0x232c36),
             card: h(0x2c3744), hover: h(0x344153), selected: h(0x46526f), topbar: h(0x3b416c),
             success: h(0x01f796), error: h(0xff5877), warning: h(0xffe14d), info: h(0x5b9dff), line: h(0x434b66),
-            font: "Segoe UI".into(), radius: 10.0, row_height: 54.0, gradient: true, floating_player: true, glass: 0.0, animation: 1.0,
+            font: "Segoe UI".into(), radius: 10.0, row_height: 54.0, gradient: true, floating_player: true, glass: 0.0, decor: Decor::None, animation: 1.0,
         }
     }
 }
@@ -125,6 +153,24 @@ pub fn presets() -> Vec<Theme> {
     ]
 }
 
+/// Un thème par rang, du bronze à la légende, avec son décor et ce qu'on en dit.
+#[rustfmt::skip]
+pub fn rewards() -> [(Theme, &'static str); 6] {
+    let t = |name: &str, decor: Decor, glass: f32, radius: f32, c: [u32; 17]| Theme { decor, glass, radius, row_height: 56.0, gradient: false, ..preset(name, true, c) };
+    [
+        (t("Forge", Decor::Forge, 0.72, 12.0, [0xff8a3d,0xe0552a,0xffd79a,0xff6f61, 0xfff3e8,0xe6cfc0,0x140c09,0x20130e, 0x36231a,0x482f23,0x5a3a29,0x4a2210, 0x8ddc8f,0xff7a70,0xffcf5c,0x8ab6ff,0x5a3b2b]), "Des braises montent, et le marteau frappe"),
+        (t("Mercure", Decor::Mercury, 0.64, 22.0, [0xc9d6ea,0x8fa3c0,0x7fe0ff,0xff9db5, 0xffffff,0xc6d0e0,0x11151c,0x1a202a, 0x29313e,0x364050,0x465166,0x2b3442, 0x7fe3b0,0xff8a94,0xffd76a,0x8cbcff,0x465063]), "Du métal liquide qui suit ta souris"),
+        (t("Kintsugi", Decor::Kintsugi, 0.68, 8.0, [0xf0bc4e,0xc98a26,0xfff0c2,0xf0796a, 0xfff8e8,0xd6c7ab,0x0c0a0d,0x171419, 0x28232a,0x383138,0x4a403c,0x2c2318, 0x9bdc8a,0xff7c70,0xffd35a,0x9dbbff,0x57492f]), "Une céramique brisée, recollée à l'or"),
+        (t("Aurore polaire", Decor::Aurora, 0.72, 18.0, [0x4df0b0,0x4fb6ff,0xb98cff,0xff84c4, 0xf0fbff,0xb4cfdc,0x081220,0x0e1c2c, 0x1b2e42,0x27405a,0x31516d,0x123a4c, 0x5ff0a5,0xff8092,0xffe07a,0x7cbcff,0x31506b]), "Une nuit du nord, et son reflet dans un lac"),
+        (t("Prisme", Decor::Prism, 0.66, 4.0, [0xa9c4ff,0xb58cff,0x7df3e1,0xff8ad6, 0xffffff,0xc6cfec,0x0c0e20,0x161930, 0x272c4c,0x363d66,0x454e7e,0x2b2f66, 0x74eab5,0xff8299,0xffdc76,0x8fb8ff,0x4a5488]), "Un diamant dont ta souris est la lumière"),
+        (t("Grand fond", Decor::Deep, 0.75, 20.0, [0x4fd8ff,0x3a8dff,0x8dffe0,0xff9ad0, 0xeefcff,0xabcfe0,0x03101e,0x08192b, 0x12304a,0x1c4361,0x265478,0x0a3c5c, 0x6ff0b8,0xff8696,0xffe08a,0x7cc0ff,0x2a567a]), "Des méduses, du plancton, et parfois une baleine"),
+    ]
+}
+/// Le rang qui débloque ce thème, de 0 à 5.
+pub fn reward(name: &str) -> Option<usize> {
+    rewards().iter().position(|t| t.0.name == name)
+}
+
 fn dir() -> PathBuf {
     let d = crate::config::data_dir().join("themes");
     let _ = std::fs::create_dir_all(&d);
@@ -138,10 +184,11 @@ fn file_for(name: &str) -> PathBuf {
     dir().join(format!("{}.json", safe.trim()))
 }
 pub fn is_preset(name: &str) -> bool {
-    presets().iter().any(|t| t.name == name)
+    presets().iter().any(|t| t.name == name) || reward(name).is_some()
 }
 pub fn load_all() -> Vec<Theme> {
     let mut all = presets();
+    all.extend(rewards().map(|t| t.0));
     let mut own: Vec<Theme> = std::fs::read_dir(dir()).into_iter().flatten().flatten().filter_map(|e| read(&e.path()).ok()).filter(|t| !is_preset(&t.name)).collect();
     own.sort_by_key(|t| t.name.to_lowercase());
     own.dedup_by(|a, b| a.name == b.name);
@@ -420,7 +467,9 @@ impl Theme {
         if g <= 0.0 {
             return t;
         }
-        let film = |c: Hex, white: f32, alpha: f32| Hex(c.0.lerp_to_gamma(Color32::WHITE, white * g).gamma_multiply(1.0 + (alpha - 1.0) * g));
+        // Un décor a déjà ses propres lumières : ses plaques sont moins blanches.
+        let pale = if self.decor == Decor::None { 1.0 } else { 0.25 };
+        let film = |c: Hex, white: f32, alpha: f32| Hex(c.0.lerp_to_gamma(Color32::WHITE, white * pale * g).gamma_multiply(1.0 + (alpha - 1.0) * g));
         let set = if self.dark { [(0.0, 0.36), (0.8, 0.10), (0.8, 0.17), (0.8, 0.25), (0.9, 0.11)] } else { [(0.4, 0.55), (0.8, 0.55), (0.2, 0.60), (0.0, 0.75), (0.0, 0.80)] };
         for (slot, (white, alpha)) in [&mut t.panel, &mut t.card, &mut t.hover, &mut t.selected, &mut t.line].into_iter().zip(set) {
             *slot = film(*slot, white, alpha);
@@ -514,10 +563,30 @@ mod tests {
         assert!(palette(&img(|_| Color32::BLACK)).iter().all(|c| c.r() == c.g() && c.g() == c.b()), "noir : rien d'inventé");
     }
     #[test]
+    fn un_theme_par_rang() {
+        let r = rewards();
+        assert_eq!(r.len(), crate::feats::RANKS.len());
+        assert!(r.iter().all(|(t, _)| t.decor != Decor::None && t.glass > 0.0 && is_preset(&t.name) && !presets().iter().any(|p| p.name == t.name)));
+        assert_eq!((reward("Forge"), reward("Grand fond"), reward(DEFAULT)), (Some(0), Some(5), None));
+        // Les textes restent lisibles quand la partie la plus claire du décor passe derrière un panneau.
+        let bright = [0x8a4a20, 0x92999f, 0x35303a, 0x2c7a64, 0x46508a, 0x3c86a4];
+        let mut least = 99.0f32;
+        for ((t, _), b) in r.iter().zip(bright) {
+            let s = t.see_through();
+            let over = |back: Color32, film: Color32| { let a = 1.0 - f32::from(film.a()) / 255.0; let v = |x: u8, y: u8| (f32::from(x) * a + f32::from(y)).min(255.0) as u8; Color32::from_rgb(v(back.r(), film.r()), v(back.g(), film.g()), v(back.b(), film.b())) };
+            let panel = over(h(b).0, s.panel.0);
+            let (card, hover) = (over(panel, s.card.0), over(panel, s.hover.0));
+            let w = [ratio(t.text.0, card), ratio(t.text_dim.0, panel), ratio(t.text_dim.0, card), ratio(t.text_dim.0, hover)];
+            println!("{} : {w:.1?}", t.name);
+            least = least.min(w.into_iter().fold(99.0, f32::min));
+        }
+        assert!(least >= 4.0, "{least:.1}");
+    }
+    #[test]
     fn contraste_des_themes_fournis() {
         let l = |c: Color32| { let r = egui::Rgba::from(c); 0.2126 * r.r() + 0.7152 * r.g() + 0.0722 * r.b() };
         let ratio = |a: Color32, b: Color32| { let (x, y) = (l(a), l(b)); (x.max(y) + 0.05) / (x.min(y) + 0.05) };
-        for t in presets() {
+        for t in presets().into_iter().chain(rewards().map(|t| t.0)) {
             for bg in [t.bg, t.panel, t.card, t.hover] {
                 assert!(ratio(t.text.0, bg.0) >= 7.0, "{} texte sur {} : {:.1}", t.name, bg.text(), ratio(t.text.0, bg.0));
                 assert!(ratio(t.text_dim.0, bg.0) >= 4.5, "{} texte discret sur {} : {:.1}", t.name, bg.text(), ratio(t.text_dim.0, bg.0));

@@ -62,6 +62,12 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                     app.acts.push(Action::Logout);
                 }
             });
+            if app.cfg.level_badge && matches!(app.session, crate::app::Session::In) && super::feats::badge(app, ui, &th) {
+                app.acts.push(Action::Settings(crate::app::SetPage::Feats));
+            }
+            if app.cfg.flame_badge && matches!(app.session, crate::app::Session::In) && super::feats::flame_badge(app, ui, &th) {
+                app.acts.push(Action::Settings(crate::app::SetPage::Feats));
+            }
             fresh(app, ui, &th);
         });
     });
@@ -145,7 +151,8 @@ pub fn rail(app: &mut App, ui: &mut Ui) {
     let mut spots: Vec<Spot> = vec![];
     for (i, at) in first.iter().chain(&last).zip(places) {
         let (ic, tip, v) = rail_item(*i);
-        let on = app.view == v;
+        // Ses pages font partie du bilan.
+        let on = app.view == v || v == View::Recap && matches!(app.view, View::RecapArtists | View::RecapSongs | View::RecapLost);
         let c = if tall { pos2(all.center().x, at) } else { pos2(at, all.center().y) };
         let sq = Rect::from_center_size(c, Vec2::splat(40.0f32.min(gap - 2.0)));
         let cell = Rect::from_center_size(c, if tall { vec2(all.width(), gap) } else { vec2(gap, all.height()) });

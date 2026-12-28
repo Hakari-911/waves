@@ -8,14 +8,14 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let mut d = app.editor.draft.clone();
     let before = d.clone();
     app.editor.settle();
-    if app.editor.tab != 2 {
+    if app.editor.tab < 2 {
         super::colors::keys(app, ui.ctx());
     }
     egui::ScrollArea::vertical().id_salt(("themes", app.editor.tab)).auto_shrink(false).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new("Thèmes").font(FontId::new(26.0, semi())));
             ui.add_space(14.0);
-            segmented(ui, &th, &mut app.editor.tab, &[(0, "Couleurs"), (1, "Police et formes"), (2, "Galerie")]);
+            segmented(ui, &th, &mut app.editor.tab, &[(0, "Couleurs"), (1, "Police et formes"), (2, "Galerie"), (3, "Fonds")]);
         });
         ui.horizontal(|ui| {
             dim(ui, &th, &format!("Thème actif : {}", d.name));
@@ -24,6 +24,11 @@ pub fn show(app: &mut App, ui: &mut Ui) {
             }
         });
         ui.add_space(4.0);
+        if app.editor.tab == 3 {
+            super::backs::show(app, ui, &th);
+            ui.add_space(24.0);
+            return;
+        }
         ui.horizontal_wrapped(|ui| {
             if button(ui, &th, icon::FOLDER_OPEN, "Importer", Kind::Quiet).on_hover_text("Un thème Waves (.json) ou un color.ini de Spicetify").clicked() {
                 import(app);
@@ -74,7 +79,7 @@ fn edited(app: &mut App, mut d: Theme, ctx: &egui::Context) {
     // Écrit sur le disque une fois le réglage terminé, pas à chaque image.
     app.editor.unsaved = Some((d.clone(), std::time::Instant::now()));
     // Pas de fondu pendant qu'on règle une couleur : le rendu doit suivre la souris.
-    app.th = d.clone();
+    app.th = app.dress(d.clone());
     app.set_theme(d, ctx);
 }
 fn free_name(app: &App, base: &str) -> String {
@@ -154,11 +159,59 @@ fn shapes(ui: &mut Ui, th: &Theme, d: &mut Theme) {
     toggle(ui, th, &mut d.floating_player, "Lecteur détaché du bord");
 }
 
+/// Les thèmes de rang : une grande vignette vivante chacun, ouverte ou encore fermée.
+fn rewards(app: &mut App, ui: &mut Ui, th: &Theme) {
+    use crate::feats::{Ladder, RANKS, STAGES};
+    let best = app.feats.best_rank();
+    let list = theme::rewards();
+    let open = best.map_or(0, |b| b + 1);
+    section(ui, &format!("À débloquer · {open} sur {}", list.len()));
+    dim(ui, th, "Un thème par rang, avec un décor qui vit derrière tes playlists. Le temps d'écoute ou les titres écoutés suffisent, au choix.");
+    ui.add_space(6.0);
+    let gap = 14.0;
+    let cols = ((ui.available_width() + gap) / 300.0).floor().clamp(1.0, 3.0) as usize;
+    let w = (ui.available_width() - 4.0 - gap * (cols - 1) as f32) / cols as f32;
+    let high = 214.0;
+    let rows = list.len().div_ceil(cols);
+    let (all, _) = ui.allocate_exact_size(vec2(ui.available_width(), rows as f32 * (high + gap) - gap), Sense::hover());
+    for (i, (t, about)) in list.into_iter().enumerate() {
+        let r = Rect::from_min_size(all.min + vec2((i % cols) as f32 * (w + gap), (i / cols) as f32 * (high + gap)), vec2(w, high));
+        if !ui.is_rect_visible(r) {
+            continue;
+        }
+        let (won, on) = (best.is_some_and(|b| b >= i), t.name == app.cfg.theme);
+        let resp = ui.interact(r, ui.scope_id().with(("recompense", i)), Sense::click());
+        let h = hover_t(ui, &resp);
+        let metal = super::feats::rank_color(i);
+        let view = Rect::from_min_size(r.min, vec2(w, high - 62.0));
+        super::decor::card(ui, &t, view, 16.0, if th.glass > 0.0 { mix(th.bg.0, th.panel.0, 0.6) } else { th.panel.0 });
+        let p = ui.painter().clone();
+        // Fermé, il se laisse deviner, et un peu plus sous la souris.
+        if !won {
+            p.rect_filled(view, CornerRadius::same(16), Color32::from_black_alpha((150.0 - 70.0 * h) as u8));
+            super::feats::medal(ui, view.center(), 26.0, metal, icon::LOCK_SIMPLE, 1.0);
+        }
+        p.rect_stroke(view, CornerRadius::same(16), Stroke::new(if on { 2.5 } else { 1.5 }, if on { th.primary.0 } else { metal.gamma_multiply(0.55 + 0.45 * h) }), StrokeKind::Outside);
+        let row = |y: f32, tall: f32, end: f32| Rect::from_min_max(pos2(r.left() + 4.0, view.bottom() + y), pos2(r.right() - end, view.bottom() + y + tall));
+        line(ui, row(8.0, 22.0, 96.0), &t.name, FontId::new(15.5, semi()), th.text.0);
+        ui.painter().text(pos2(r.right() - 4.0, view.bottom() + 19.0), Align2::RIGHT_CENTER, if on { "Actif".to_owned() } else { RANKS[i].to_owned() }, FontId::new(13.0, semi()), if on { th.primary.0 } else if th.dark { metal } else { mix(metal, th.text.0, 0.5) });
+        let sub = if won { about.to_owned() } else { format!("{} d'écoute ou {} titres", Ladder::Time.goal_text(i * STAGES), Ladder::Tracks.goal_text(i * STAGES)) };
+        line(ui, row(30.0, 20.0, 4.0), &sub, FontId::proportional(12.5), th.text_dim.0);
+        focus_ring(ui, &resp, r, th.rad(), th);
+        label_for(&resp, &t.name);
+        let resp = if won { resp } else { resp.on_hover_text(about) };
+        if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() && !on {
+            app.acts.push(if won { Action::SetTheme(t) } else { Action::Toast(format!("« {} » se débloque au rang {} : {sub}.", t.name, RANKS[i])) });
+        }
+    }
+}
 fn gallery(app: &mut App, ui: &mut Ui, th: &Theme) {
+    rewards(app, ui, th);
+    section(ui, "Tous les autres");
     let mut gone = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(12.0);
-        for (i, t) in app.editor.all.iter().enumerate() {
+        for (i, t) in app.editor.all.iter().enumerate().filter(|(_, t)| theme::reward(&t.name).is_none()) {
             let on = t.name == app.cfg.theme;
             let (rect, r) = ui.allocate_exact_size(vec2(216.0, 150.0), Sense::click());
             let h = hover_t(ui, &r);

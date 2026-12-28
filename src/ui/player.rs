@@ -150,13 +150,13 @@ pub fn transport(app: &mut App, ui: &mut Ui, th: &Theme, size: f32, play: f32) {
         app.acts.push(Action::Repeat);
     }
 }
-/// La vague d'avancement, avec le temps écoulé à gauche et la durée à droite.
+/// La barre d'avancement, avec le temps écoulé à gauche et la durée à droite.
 #[allow(clippy::too_many_arguments)]
 pub fn timeline(app: &mut App, ui: &mut Ui, th: &Theme, at: egui::Pos2, long: f32, font: f32, ink: Color32, always: bool) {
     let total = app.now.track.as_ref().map_or(0, |t| t.duration_ms);
     let pos = app.now.position();
     let mut c = ui.new_child(egui::UiBuilder::new().id_salt("avancement").max_rect(Rect::from_center_size(at, vec2(long, 24.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    let (live, done) = wave_bar(&mut c, th, if total > 0 { pos as f32 / total as f32 } else { 0.0 }, long, app.now.playing, total, always);
+    let (live, done) = bars::show(&mut c, th, app.cfg.progress, if total > 0 { pos as f32 / total as f32 } else { 0.0 }, long, app.now.playing, total, always);
     let shown = live.map_or(pos, |v| (v * total as f32) as u64);
     if let (Some(v), true, true) = (live, done, total > 0) {
         app.acts.push(Action::Seek((v * total as f32) as u64));

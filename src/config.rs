@@ -112,6 +112,14 @@ pub struct Config {
     pub duck: bool,
     pub duck_to: u8,
     pub eq: crate::eq::Setting,
+    pub pad: crate::pad::Setting,
+    pub back: crate::ui::backs::Setting,
+    /// Montre le niveau en haut de la fenêtre.
+    pub level_badge: bool,
+    /// Et la série de jours, à côté.
+    pub flame_badge: bool,
+    /// Le logo se dessine quand la fenêtre s'ouvre.
+    pub opening: bool,
     /// Lance la playlist d'un jeu quand il s'ouvre.
     pub play_games: bool,
     pub games: Vec<crate::games::Game>,
@@ -139,6 +147,10 @@ pub struct Config {
     pub beat: bool,
     /// Un vinyle qui tourne à côté de la pochette, en plein écran.
     pub vinyl: bool,
+    /// Lequel, parmi ceux qui sont gagnés.
+    pub press: crate::ui::vinyls::Press,
+    /// Le dessin de la barre d'avancement.
+    pub progress: crate::ui::bars::Style,
     /// Compte les écoutes pour le bilan.
     pub stats: bool,
     /// Annonce les succès ; compte l'écoute pour les rangs.
@@ -146,6 +158,8 @@ pub struct Config {
     pub feats_listen: bool,
     /// Montre le titre en cours sur Discord.
     pub discord: bool,
+    /// Avec le niveau et le prestige.
+    pub discord_level: bool,
     /// Numéro public de l'app créée chez Discord.
     pub discord_id: String,
     /// `None` : pas encore choisi.
@@ -181,6 +195,11 @@ impl Default for Config {
             duck: true,
             duck_to: 35,
             eq: Default::default(),
+            pad: Default::default(),
+            back: Default::default(),
+            level_badge: true,
+            flame_badge: true,
+            opening: true,
             play_games: true,
             games: vec![],
             seen_games: vec![],
@@ -196,10 +215,13 @@ impl Default for Config {
             translate_to: "fr".into(),
             beat: false,
             vinyl: true,
+            press: Default::default(),
+            progress: Default::default(),
             stats: true,
             feats: true,
             feats_listen: true,
             discord: false,
+            discord_level: true,
             discord_id: String::new(),
             player: None,
             soloist_mb: None,

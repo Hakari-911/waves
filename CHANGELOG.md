@@ -3,6 +3,34 @@
 Ce fichier est aussi celui que Waves affiche dans Paramètres, Update log.
 
 <details open>
+<summary><b>2.0.0</b> · 28 décembre 2026 · Niveaux, vinyles, manette et nouveaux Paramètres</summary>
+
+### Ajouté
+- Des niveaux : chaque minute et chaque titre donnent des points. Au niveau 50, passe prestige, six fois au maximum, puis tes niveaux n'ont plus de limite
+- Une flamme qui grandit quand tu écoutes chaque jour, cinq minutes suffisent. Elle change de couleur et multiplie tes points, jusqu'à ×2 à 50 jours
+- 17 fonds animés pour n'importe quel thème, dans Thèmes, Fonds : deux sont libres, les autres se gagnent
+- Tes propres fonds : une vidéo, un GIF, une image, ou un fond composé par toi
+- Six thèmes à débloquer, un par rang : Forge, Mercure, Kintsugi, Aurore polaire, Prisme et Grand fond
+- Huit vinyles pour le plein écran, du noir au doré, à débloquer avec tes niveaux et tes prestiges
+- Le vinyle s'attrape à la souris et se fait tourner, sans toucher à la musique
+- Six barres d'avancement au choix : vague, sillon, néon, barres de son, perles et bobines
+- La manette, Xbox ou PlayStation, même pendant un jeu : dix actions, avec les boutons que tu choisis
+- Bilan : les pages « Tes titres » et « Tes artistes », avec un podium et des flèches qui comparent à la période d'avant
+- Bilan : « Les oubliés », les titres que tu écoutais souvent et que tu ne lances plus, à garder en playlist
+- Ton niveau à côté de l'artiste sur Discord, à couper dans Paramètres, Statut Discord
+- Le logo se dessine quand Waves s'ouvre, à couper dans Paramètres, Ouvrir et fermer
+
+### Modifié
+- Paramètres : clique sur une image de Waves pour ouvrir le bon réglage, ou cherche-le par son nom
+- Bilan : le haut de la page est en mosaïque, et le titre préféré se lance d'un clic
+- Bilan : les artistes sont classés par temps d'écoute, et un mois se lit par semaine
+- Le succès « Curieux » demande d'ouvrir tous les réglages. Si tu l'as déjà, tu le gardes
+
+### Retiré
+- Les paroles de l'original sur les remix, slowed, reverb et sped up, et le chrono qui servait à les caler
+
+</details>
+<details>
 <summary><b>1.15.0</b> · 27 décembre 2026 · Paroles des versions slowed</summary>
 
 ### Ajouté

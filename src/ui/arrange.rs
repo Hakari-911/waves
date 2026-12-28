@@ -55,7 +55,7 @@ fn ready(app: &mut App, ui: &mut Ui, th: &Theme) {
         }
     });
 }
-fn places(l: &Layout, library: bool, all: Rect) -> Vec<(Block, Rect)> {
+pub fn places(l: &Layout, library: bool, all: Rect) -> Vec<(Block, Rect)> {
     let at = |x: f32, y: f32| all.min + all.size() * vec2(x, y);
     l.sketch(library).into_iter().map(|(b, r)| (b, Rect::from_min_max(at(r[0], r[1]), at(r[2], r[3])))).collect()
 }
@@ -63,7 +63,7 @@ fn name(b: Block) -> &'static str {
     match b { Block::Search => "Recherche", Block::Rail => "Icônes", Block::Library => "Playlists", Block::Player => "Lecteur", Block::Page => "Page" }
 }
 /// Un bloc en miniature. `small` : sans texte, pour les vignettes.
-fn block(p: &Painter, th: &Theme, b: Block, r: Rect, l: &Layout, small: bool, alpha: f32) {
+pub fn block(p: &Painter, th: &Theme, b: Block, r: Rect, l: &Layout, small: bool, alpha: f32) {
     let c = |c: Color32, k: f32| c.gamma_multiply(alpha * k);
     let rad = CornerRadius::same(if small { 2 } else { 8 });
     let ground = match b { Block::Page => th.panel.0, Block::Library => mix(th.panel.0, th.selected.0, 0.5), Block::Player => mix(th.selected.0, th.primary.0, 0.18), Block::Search => mix(th.panel.0, th.hover.0, 0.7), Block::Rail => mix(th.selected.0, th.primary.0, 0.45) };
