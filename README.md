@@ -90,7 +90,7 @@ App indépendante, ni créée ni approuvée par Spotify. Usage personnel, compte
 
 Au premier lancement, `WavesMusic.exe` se copie dans `%LOCALAPPDATA%\Programs\Waves` et crée ses raccourcis. Il se suffit à lui-même. Un assistant guide ensuite la connexion à Spotify et le choix du lecteur.
 
-Les mises à jour s'annoncent dans l'app, et un clic les installe. Elles viennent de ce dépôt privé, lu avec Git et la connexion déjà gardée par Windows.
+Les mises à jour s'annoncent dans l'app, et un clic les installe. Elles viennent de ce dépôt public, lu avec Git : Git doit être installé, mais aucun compte GitHub n'est nécessaire.
 
 ## Vie privée et règles de Spotify
 

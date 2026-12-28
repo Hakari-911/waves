@@ -1,4 +1,4 @@
-# Publie une version de Waves dans le depot prive : .\publier.ps1 1.4.0
+# Publie une version de Waves dans le depot public : .\publier.ps1 1.4.0
 # Ecrire d'abord son journal en tete de CHANGELOG.md : Waves et GitHub affichent ce fichier.
 # Le code va sur la branche main. Le programme va seul dans une etiquette v1.1.0, que Waves telecharge.
 param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version, [switch]$SansEnvoi)

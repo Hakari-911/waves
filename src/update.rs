@@ -1,4 +1,4 @@
-//! Mises à jour depuis un dépôt Git privé.
+//! Mises à jour depuis un dépôt Git.
 //!
 //! Waves passe par Git, déjà installé et déjà connecté : il ne voit, ne garde et ne demande aucune clé.
 //! Chaque version est une étiquette « v1.2.3 » qui contient seulement le programme et ses nouveautés.
